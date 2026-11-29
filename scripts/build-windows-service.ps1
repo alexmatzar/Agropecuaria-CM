@@ -25,14 +25,14 @@ foreach($file in Get-ChildItem "$out/payload" -Recurse -File | Sort-Object FullN
     $sub=if($dir) { ' Subdirectory="'+[Security.SecurityElement]::Escape($dir)+'"' } else { '' }
     $service=''
     if($rel -eq 'Agropecuaria.LocalApi.exe') {
-        $service='<ServiceInstall Id="LocalService" Name="Agropecuaria.LocalApi" DisplayName="Agropecuaria CM Backend (Staging)" Type="ownProcess" Start="demand" ErrorControl="normal" Account="NT SERVICE\Agropecuaria.LocalApi" Arguments="--windows-service" Vital="yes"/><ServiceControl Id="Control" Name="Agropecuaria.LocalApi" Stop="both" Remove="uninstall" Wait="yes"/><RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Agropecuaria.LocalApi" Name="Environment" Type="multiString"><MultiStringValue>DOTNET_ENVIRONMENT=Staging</MultiStringValue><MultiStringValue>ASPNETCORE_ENVIRONMENT=Staging</MultiStringValue></RegistryValue>'
+        $service='<ServiceInstall Id="LocalService" Name="Agropecuaria.LocalApi" DisplayName="Agropecuaria CM Backend (Staging)" Type="ownProcess" Start="demand" ErrorControl="normal" Account="NT SERVICE\Agropecuaria.LocalApi" Arguments="--windows-service" Vital="yes"/><ServiceControl Id="Control" Name="Agropecuaria.LocalApi" Stop="both" Remove="uninstall" Wait="yes"/><RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Agropecuaria.LocalApi" Name="Environment" Type="multiString"><MultiStringValue Value="DOTNET_ENVIRONMENT=Staging"/><MultiStringValue Value="ASPNETCORE_ENVIRONMENT=Staging"/></RegistryValue>'
     }
     $src=[Security.SecurityElement]::Escape($file.FullName)
     $components.Add("<Component Id=`"$id`" Directory=`"INSTALLFOLDER`"$sub Guid=`"*`"><File Source=`"$src`" KeyPath=`"yes`"/>$service</Component>")
     $refs.Add("<ComponentRef Id=`"$id`"/>")
 }
 @"
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="2.0.0.2" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="0.2.1" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
 <MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/>
 <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Agropecuaria CM Backend"/></StandardDirectory>
 $($components -join "`n")<Feature Id="Main" Title="Backend" Level="1">$($refs -join '')</Feature>

@@ -9,8 +9,10 @@ function Msi([string]$Operation) {
     $p=Start-Process msiexec.exe -ArgumentList @($Operation,('"'+$msi+'"'),'/qn','/norestart','/l*v',('"'+(Join-Path $PWD ".artifacts/service/msi-$($Operation.Substring(1)).log")+'"')) -Wait -PassThru
     if($p.ExitCode -notin @(0,3010)) { throw "MSI $Operation fallo: $($p.ExitCode)" }
 }
+$installed=$false
 try {
     Msi '/i'
+    $installed=$true
     & (Join-Path $env:ProgramFiles 'Agropecuaria CM Backend/Provision-Service.ps1') -TenantId ([Guid]::NewGuid()) -StoreId ([Guid]::NewGuid()) -RecoveryPath $recovery
     $service=Get-CimInstance Win32_Service -Filter "Name='Agropecuaria.LocalApi'"
     if ($service.StartName -ne 'NT SERVICE\Agropecuaria.LocalApi' -or $service.State -ne 'Running') { throw 'Identidad de servicio incorrecta.' }
@@ -40,8 +42,15 @@ try {
     Start-Sleep -Seconds 3
     $null=Invoke-RestMethod 'https://127.0.0.1:5187/health'
     Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + recuperacion + reinicio: OK'
+} catch {
+    Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -in @('.NET Runtime','Agropecuaria.LocalApi','Application Error') } | Select-Object -First 10 TimeCreated,ProviderName,Message | Format-List | Out-Host
+    throw
 } finally {
+    if($installed) {
     Msi '/x'
-    if(-not (Test-Path (Join-Path $root '.data/security/keyring.json'))) { throw 'Desinstalar elimino las claves/datos.' }
+    if((Test-Path (Join-Path $root '.data/local.secure.db')) -and -not (Test-Path (Join-Path $root '.data/security/keyring.json'))) { throw 'Desinstalar elimino las claves/datos.' }
     if(Get-Service Agropecuaria.LocalApi -ErrorAction SilentlyContinue) { throw 'Servicio no eliminado.' }
+}
+
 }

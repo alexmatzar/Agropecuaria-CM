@@ -15,14 +15,18 @@ if (Test-Path (Join-Path $root 'service.json')) { throw 'Instalacion ya aprovisi
 # Never follow an existing data tree or a reparse point during initial provisioning.
 if (Test-Path $root) { throw 'ProgramData ya existe. Conserve y revise su contenido antes de aprovisionar.' }
 function Set-PrivateDirectory([string]$Path,[string]$ServiceRights) {
-    New-Item -ItemType Directory -Path $Path -Force | Out-Null
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
     foreach ($entry in @(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@($account,$ServiceRights))) {
         $id = if ($entry[0].StartsWith('S-1-')) { New-Object System.Security.Principal.SecurityIdentifier($entry[0]) } else { New-Object System.Security.Principal.NTAccount($entry[0]) }
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($id,$entry[1],'ContainerInherit,ObjectInherit','None','Allow')
         $acl.AddAccessRule($rule)
     }
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { (New-Object IO.DirectoryInfo($Path)).Create($acl) }
+    else { [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]$Path,$acl) }
+    $actual=Get-Acl $Path
+    if (((Get-Item $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { throw 'Directorio privado inesperado o redirigido.' }
     Set-Acl -Path $Path -AclObject $acl
 }
 Set-PrivateDirectory $root 'ReadAndExecute'
