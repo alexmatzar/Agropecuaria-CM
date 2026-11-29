@@ -1,0 +1,37 @@
+#requires -RunAsAdministrator
+$ErrorActionPreference='Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+$msi=(Resolve-Path '.artifacts/service/*.msi').Path
+$root=Join-Path $env:ProgramData 'AgropecuariaCM'
+if ((Test-Path $root) -or (Get-Service Agropecuaria.LocalApi -ErrorAction SilentlyContinue)) { throw 'Prueba solo en runner Windows desechable vacio.' }
+$recovery=Join-Path $env:RUNNER_TEMP ('agro-recovery-'+[Guid]::NewGuid()+'.key')
+function Msi([string]$Operation) {
+    $p=Start-Process msiexec.exe -ArgumentList @($Operation,('"'+$msi+'"'),'/qn','/norestart','/l*v',('"'+(Join-Path $PWD ".artifacts/service/msi-$($Operation.Substring(1)).log")+'"')) -Wait -PassThru
+    if($p.ExitCode -notin @(0,3010)) { throw "MSI $Operation fallo: $($p.ExitCode)" }
+}
+try {
+    Msi '/i'
+    & (Join-Path $env:ProgramFiles 'Agropecuaria CM Backend/Provision-Service.ps1') -TenantId ([Guid]::NewGuid()) -StoreId ([Guid]::NewGuid()) -RecoveryPath $recovery
+    $service=Get-CimInstance Win32_Service -Filter "Name='Agropecuaria.LocalApi'"
+    if ($service.StartName -ne 'NT SERVICE\Agropecuaria.LocalApi' -or $service.State -ne 'Running') { throw 'Identidad de servicio incorrecta.' }
+    $health=Invoke-RestMethod 'https://127.0.0.1:5187/health'
+    if($health.IdentityConfigured -or $health.Environment -ne 'Staging') { throw 'No debe configurar Firebase ni habilitar Production.' }
+    try { Invoke-RestMethod 'https://127.0.0.1:5187/api/products'; throw 'API sin autorizacion' } catch { if([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
+    try { Invoke-RestMethod 'http://127.0.0.1:5187/health' -TimeoutSec 3; throw 'HTTP permitido' } catch { if($_.Exception.Message -eq 'HTTP permitido') { throw } }
+    $db=Join-Path $root '.data/local.secure.db'
+    if(-not (Test-Path $db) -or -not (Test-Path $recovery) -or (Test-Path (Join-Path $root '.data/security/pending-recovery.key'))) { throw 'Aprovisionamiento cifrado/recuperacion incompleto.' }
+    $acl=Get-Acl (Join-Path $root '.data')
+    $allowed=@('S-1-5-18','S-1-5-32-544',([Security.Principal.NTAccount]'NT SERVICE\Agropecuaria.LocalApi').Translate([Security.Principal.SecurityIdentifier]).Value)
+    if(-not $acl.AreAccessRulesProtected) { throw 'Herencia de ACL abierta.' }
+    foreach($rule in $acl.Access) { if($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed) { throw 'Principal inesperado en datos privados.' } }
+    $keyBefore=(Get-FileHash (Join-Path $root '.data/security/keyring.json')).Hash
+    Restart-Service Agropecuaria.LocalApi
+    Start-Sleep -Seconds 3
+    $null=Invoke-RestMethod 'https://127.0.0.1:5187/health'
+    if((Get-FileHash (Join-Path $root '.data/security/keyring.json')).Hash -ne $keyBefore) { throw 'El reinicio cambio la clave.' }
+    Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + recuperacion + reinicio: OK'
+} finally {
+    Msi '/x'
+    if(-not (Test-Path (Join-Path $root '.data/security/keyring.json'))) { throw 'Desinstalar elimino las claves/datos.' }
+    if(Get-Service Agropecuaria.LocalApi -ErrorAction SilentlyContinue) { throw 'Servicio no eliminado.' }
+}

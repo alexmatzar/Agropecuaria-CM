@@ -1,4 +1,7 @@
 using System.Net;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,9 +15,12 @@ using Agropecuaria.Domain;
 using Agropecuaria.Infrastructure;
 using Agropecuaria.LocalApi;
 
-var workspace = Environment.GetEnvironmentVariable("AGROPECUARIA_WORKSPACE") ?? Directory.GetCurrentDirectory();
+var serviceMode = args.Contains("--windows-service");
+if (serviceMode && (!OperatingSystem.IsWindows() || !WindowsServiceHelpers.IsWindowsService()))
+    throw new InvalidOperationException("El modo protegido requiere el Service Control Manager de Windows.");
+var workspace = serviceMode ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AgropecuariaCM") : Environment.GetEnvironmentVariable("AGROPECUARIA_WORKSPACE") ?? Directory.GetCurrentDirectory();
 var dataDirectory = Path.Combine(workspace, ".data");
-var settingsPath = Path.Combine(dataDirectory, "development.json");
+var settingsPath = serviceMode ? Path.Combine(workspace, "service.json") : Path.Combine(dataDirectory, "development.json");
 if (args.Contains("--init-dev"))
 {
     if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") != "Development")
@@ -38,14 +44,29 @@ if (args.Contains("--init-dev"))
 // (including macOS sandbox FSEvents) and require a restart for configuration changes.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = [.. args, "--hostBuilder:reloadConfigOnChange=false"], ContentRootPath = AppContext.BaseDirectory
+    Args = [.. args.Where(arg => arg != "--windows-service"), "--hostBuilder:reloadConfigOnChange=false"], ContentRootPath = AppContext.BaseDirectory
 });
-if (!builder.Environment.IsDevelopment())
-    throw new InvalidOperationException("Publicación bloqueada: faltan HTTPS local, ACL/identidad de servicio e instalador validados en Windows. Use Development solo con datos de prueba.");
+if (!builder.Environment.IsDevelopment() && !(serviceMode && builder.Environment.IsStaging()))
+    throw new InvalidOperationException("Production bloqueado. Use Development o servicio Windows Staging solo con datos ficticios.");
 builder.Configuration.AddJsonFile(settingsPath, optional: false, reloadOnChange: false).AddEnvironmentVariables();
+if (serviceMode && builder.Configuration.GetSection("Kestrel:Endpoints").Exists())
+    throw new InvalidOperationException("No se admiten listeners adicionales en el servicio local.");
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Listen(IPAddress.Loopback, builder.Configuration.GetValue<int>("LocalApi:Port", 5187));
+    options.Listen(IPAddress.Loopback, builder.Configuration.GetValue<int>("LocalApi:Port", 5187), listen =>
+    {
+        if (serviceMode)
+        {
+            using var certificates = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+            certificates.Open(OpenFlags.ReadOnly);
+            var thumbprint = builder.Configuration["LocalApi:CertificateThumbprint"] ?? throw new InvalidOperationException("Falta certificado local.");
+            var matches = certificates.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
+            if (matches.Count != 1 || !matches[0].HasPrivateKey || matches[0].NotAfter.ToUniversalTime() <= DateTime.UtcNow || matches[0].NotBefore.ToUniversalTime() > DateTime.UtcNow)
+                throw new InvalidOperationException("Certificado HTTPS local inválido o caducado.");
+            listen.UseHttps(matches[0], https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
+        }
+    });
+    options.AddServerHeader = false;
     options.Limits.MaxRequestBodySize = 256 * 1024;
 });
 builder.Services.AddWindowsService(options => options.ServiceName = "Agropecuaria.LocalApi");
@@ -55,6 +76,14 @@ var identity = builder.Configuration.GetSection("Installation").Get<Installation
 if (identity.TenantId == Guid.Empty || identity.StoreId == Guid.Empty || identity.DeviceId == Guid.Empty || identity.Currency != "GTQ")
     throw new InvalidOperationException("Identidad o moneda inválida para este piloto.");
 var keyPath = Path.Combine(dataDirectory, "security", "keyring.json");
+if (serviceMode && !File.Exists(keyPath))
+{
+    if (File.Exists(Path.Combine(dataDirectory, "local.secure.db"))) throw new InvalidOperationException("Base existente sin sobre; recuperación explícita requerida.");
+    var createdKey = KeyVault.Create(keyPath, Path.Combine(dataDirectory, "security", "pending-recovery.key"), null, windowsMachineDpapi: true);
+    CryptographicOperations.ZeroMemory(createdKey);
+}
+if (serviceMode && JsonSerializer.Deserialize<KeyEnvelope>(File.ReadAllText(keyPath))?.Protection != "WindowsDpapiLocalMachine")
+    throw new InvalidOperationException("El servicio requiere un sobre DPAPI de máquina protegido por ACL.");
 if (!File.Exists(keyPath)) throw new InvalidOperationException("Faltan claves locales. Ejecute scripts/setup-security.sh y prepare la identidad central según docs/cloud-identity.md. No se abrirá local.db sin cifrar.");
 var databaseKey = KeyVault.Unlock(keyPath, Environment.GetEnvironmentVariable("AGROPECUARIA_MASTER_PASSWORD"));
 var store = new SqlitePosStore(Path.Combine(dataDirectory, "local.secure.db"), identity, databaseKey);
@@ -65,6 +94,7 @@ builder.Services.AddSingleton<IOperatorAccounts>(store);
 builder.Services.AddSingleton<ICloudSessionCache>(store);
 builder.Services.AddSingleton<IReplicationStore>(store);
 var legacyIdentity = builder.Configuration["Identity:Mode"] == "LocalDevelopment";
+if (legacyIdentity && serviceMode) throw new InvalidOperationException("Cuentas locales no permitidas en servicio protegido.");
 if (legacyIdentity && !builder.Configuration.GetValue<bool>("Identity:AllowLegacyLocalForTests"))
     throw new InvalidOperationException("LocalDevelopment está reservado a pruebas explícitas; la autenticación normal requiere Firebase y autoridad de nube.");
 builder.Services.AddSingleton(new IdentityMode(legacyIdentity));
@@ -73,6 +103,8 @@ Uri? cloudEndpoint = Uri.TryCreate(builder.Configuration["Identity:AuthorityEndp
 if (cloudEndpoint != null && (cloudEndpoint.UserInfo.Length > 0 || (cloudEndpoint.Scheme != "https" && !(cloudEndpoint.Scheme == "http" && cloudEndpoint.IsLoopback))))
     throw new InvalidOperationException("La autoridad de identidad requiere HTTPS; HTTP solo se permite en loopback de desarrollo.");
 Uri? firebaseEmulator = Uri.TryCreate(builder.Configuration["Firebase:EmulatorEndpoint"], UriKind.Absolute, out var configuredEmulator) ? configuredEmulator : null;
+if (serviceMode && (firebaseEmulator != null || (cloudEndpoint != null && cloudEndpoint.Scheme != "https")))
+    throw new InvalidOperationException("El servicio protegido no admite emuladores ni autoridad HTTP.");
 if (firebaseEmulator != null && (!firebaseEmulator.IsLoopback || firebaseEmulator.Scheme != "http"))
     throw new InvalidOperationException("Firebase Emulator solo está permitido en loopback de desarrollo.");
 builder.Services.AddSingleton<IFirebaseSignIn>(new FirebaseSignIn(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, builder.Configuration["Firebase:ApiKey"] ?? "", firebaseEmulator));
@@ -101,6 +133,7 @@ if (endpoint != null && endpoint.Scheme != "https" && !(endpoint.Scheme == "http
     throw new InvalidOperationException("La sincronización remota requiere HTTPS.");
 if (endpoint != null && (string.IsNullOrWhiteSpace(builder.Configuration["Sync:AccessToken"]) || endpoint.UserInfo.Length > 0))
     throw new InvalidOperationException("Configuración de sincronización inválida.");
+if (serviceMode && syncEnabled && !commercialSync) throw new InvalidOperationException("El servicio solo admite sincronización Cloud autenticada.");
 if (commercialSync)
     builder.Services.AddSingleton<ISyncTransport>(new CloudSyncTransport(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, syncEnabled ? cloudEndpoint : null, identity, store));
 else
@@ -124,7 +157,7 @@ app.Use(async (context, next) =>
     catch (OverflowException) { await Results.Problem("Cantidad o importe fuera de rango.", statusCode: 400).ExecuteAsync(context); }
 });
 app.UseRouting(); app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
-app.MapGet("/health", () => Results.Ok(new { Status = "LocalReady", DevelopmentOnly = true })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { Status = "LocalReady", DevelopmentOnly = !serviceMode, Environment = builder.Environment.EnvironmentName, IdentityConfigured = cloudEndpoint != null })).AllowAnonymous();
 app.MapPost("/api/auth/login", async (LoginRequest request, IOperatorAccounts accounts, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(legacyIdentity ? accounts.Login(request) : await cloud.LoginAsync(request, ct)))
     .AllowAnonymous().RequireRateLimiting("credentials");
@@ -179,7 +212,7 @@ app.MapPost("/api/sales", (CreateSaleRequest request, HttpContext context, IPosS
 app.MapGet("/api/sales", () =>
 { if (!store.IsReady()) throw new OperationConflict("Enlace o restauración pendiente; consulte el estado de sincronización."); return Results.Ok(store.ListSales()); }).RequireAuthorization("Ready");
 app.MapGet("/api/sync/status", (SyncCoordinator sync) => Results.Ok(sync.Status)).RequireAuthorization("Ready");
-app.Logger.LogWarning("Desarrollo: SQLite cifrada y sesiones locales. HTTP solo loopback; HTTPS e instalador de producción pendientes.");
+if (!serviceMode) app.Logger.LogWarning("Desarrollo: HTTP solo loopback. No usar datos reales.");
 await app.RunAsync();
 
 static OperatorIdentity Actor(HttpContext context) => (OperatorIdentity)context.Items["operator"]!;

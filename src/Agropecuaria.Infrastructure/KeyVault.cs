@@ -14,7 +14,7 @@ public static class KeyVault
     public const int Iterations = 600_000;
     private static readonly byte[] Purpose = "AgropecuariaCM/database-key/v1"u8.ToArray();
 
-    public static byte[] Create(string path, string recoveryPath, string? passphrase, bool windowsDpapi = false)
+    public static byte[] Create(string path, string recoveryPath, string? passphrase, bool windowsDpapi = false, bool windowsMachineDpapi = false)
     {
         if (Path.GetFullPath(path) == Path.GetFullPath(recoveryPath)) throw new ArgumentException("Separar clave de recuperación y sobre.");
         if (File.Exists(path) || File.Exists(recoveryPath)) throw new IOException("No se sobrescriben claves existentes.");
@@ -23,7 +23,7 @@ public static class KeyVault
         try
         {
             var id = Guid.NewGuid();
-            var envelope = BuildLocal(id, key, recovery, passphrase, windowsDpapi);
+            var envelope = BuildLocal(id, key, recovery, passphrase, windowsDpapi, windowsMachineDpapi);
             WritePrivate(recoveryPath, Encoding.UTF8.GetBytes(Convert.ToBase64String(recovery)));
             // If this second write fails, preserve recovery material and fail; never create an unprotected DB.
             WritePrivate(path, JsonSerializer.SerializeToUtf8Bytes(envelope));
@@ -36,10 +36,10 @@ public static class KeyVault
     public static byte[] Unlock(string path, string? passphrase)
     {
         var envelope = Read(path);
-        if (envelope.Protection == "WindowsDpapiCurrentUser")
+        if (envelope.Protection is "WindowsDpapiCurrentUser" or "WindowsDpapiLocalMachine")
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Este sobre requiere la identidad Windows que lo creó.");
-            return CheckLength(ProtectedData.Unprotect(Convert.FromBase64String(envelope.Dpapi!), Purpose, DataProtectionScope.CurrentUser));
+            return CheckLength(ProtectedData.Unprotect(Convert.FromBase64String(envelope.Dpapi!), Purpose, envelope.Protection == "WindowsDpapiLocalMachine" ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser));
         }
         if (envelope.Protection != "Passphrase") throw new CryptographicException("Protección desconocida.");
         ValidatePassphrase(passphrase);
@@ -50,7 +50,7 @@ public static class KeyVault
 
     // Restore into a NEW envelope, protecting the same database key with a new local secret.
     public static void Recover(string envelopePath, string recoveryPath, string destinationPath,
-        string? newPassphrase, bool windowsDpapi = false)
+        string? newPassphrase, bool windowsDpapi = false, bool windowsMachineDpapi = false)
     {
         var envelope = Read(envelopePath);
         var recovery = Convert.FromBase64String(File.ReadAllText(recoveryPath).Trim());
@@ -58,7 +58,7 @@ public static class KeyVault
         try
         {
             key = Unwrap(envelope.Recovery, recovery, envelope.KeyId, "recovery");
-            var restored = BuildLocal(envelope.KeyId, key, recovery, newPassphrase, windowsDpapi);
+            var restored = BuildLocal(envelope.KeyId, key, recovery, newPassphrase, windowsDpapi, windowsMachineDpapi);
             WritePrivate(destinationPath, JsonSerializer.SerializeToUtf8Bytes(restored));
         }
         finally { if (key != null) CryptographicOperations.ZeroMemory(key); CryptographicOperations.ZeroMemory(recovery); }
@@ -80,14 +80,15 @@ public static class KeyVault
         { Protection = "RecoveryOnly", Salt = null, Iterations = Iterations, Local = null, Dpapi = null }));
     }
 
-    private static KeyEnvelope BuildLocal(Guid id, byte[] key, byte[] recovery, string? passphrase, bool windowsDpapi)
+    private static KeyEnvelope BuildLocal(Guid id, byte[] key, byte[] recovery, string? passphrase, bool windowsDpapi, bool windowsMachineDpapi)
     {
         var recovered = Wrap(key, recovery, id, "recovery");
-        if (windowsDpapi)
+        if (windowsDpapi && windowsMachineDpapi) throw new ArgumentException("Seleccione una protección DPAPI.");
+        if (windowsDpapi || windowsMachineDpapi)
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("DPAPI requiere Windows.");
-            return new(1, id, "WindowsDpapiCurrentUser", null, Iterations, null,
-                Convert.ToBase64String(ProtectedData.Protect(key, Purpose, DataProtectionScope.CurrentUser)), recovered);
+            return new(1, id, windowsMachineDpapi ? "WindowsDpapiLocalMachine" : "WindowsDpapiCurrentUser", null, Iterations, null,
+                Convert.ToBase64String(ProtectedData.Protect(key, Purpose, windowsMachineDpapi ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser)), recovered);
         }
         ValidatePassphrase(passphrase);
         var salt = RandomNumberGenerator.GetBytes(16);

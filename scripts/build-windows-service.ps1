@@ -1,0 +1,41 @@
+$ErrorActionPreference='Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+$out=Join-Path $PWD '.artifacts/service'
+if (Test-Path $out) { throw 'Use una carpeta de build limpia.' }
+New-Item -ItemType Directory -Path "$out/payload" -Force | Out-Null
+$env:NUGET_HTTP_CACHE_PATH=Join-Path $PWD '.cache/nuget-http'
+dotnet publish src/Agropecuaria.LocalApi -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o "$out/payload"
+if ($LASTEXITCODE -ne 0) { throw 'Publish fallo.' }
+Copy-Item installer/windows/*.ps1 "$out/payload"
+$tools=Join-Path $PWD '.cache/wix4'
+if (-not (Test-Path "$tools/wix.exe")) {
+    dotnet tool install wix --version 4.0.6 --tool-path $tools
+    if ($LASTEXITCODE -ne 0) { throw 'Instalacion de WiX fallo.' }
+}
+$env:DOTNET_ROLL_FORWARD='Major'
+$components = [Collections.Generic.List[string]]::new()
+$refs = [Collections.Generic.List[string]]::new()
+$i=0
+foreach($file in Get-ChildItem "$out/payload" -Recurse -File | Sort-Object FullName) {
+    $id="C$i"; $i++
+    $rel=[IO.Path]::GetRelativePath("$out/payload",$file.FullName)
+    $dir=[IO.Path]::GetDirectoryName($rel)
+    $sub=if($dir) { ' Subdirectory="'+[Security.SecurityElement]::Escape($dir)+'"' } else { '' }
+    $service=''
+    if($rel -eq 'Agropecuaria.LocalApi.exe') {
+        $service='<ServiceInstall Id="LocalService" Name="Agropecuaria.LocalApi" DisplayName="Agropecuaria CM Backend (Staging)" Type="ownProcess" Start="demand" ErrorControl="normal" Account="NT SERVICE\Agropecuaria.LocalApi" Arguments="--windows-service" Vital="yes"/><ServiceControl Id="Control" Name="Agropecuaria.LocalApi" Stop="both" Remove="uninstall" Wait="yes"/><RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Agropecuaria.LocalApi" Name="Environment" Type="multiString"><MultiStringValue>DOTNET_ENVIRONMENT=Staging</MultiStringValue><MultiStringValue>ASPNETCORE_ENVIRONMENT=Staging</MultiStringValue></RegistryValue>'
+    }
+    $src=[Security.SecurityElement]::Escape($file.FullName)
+    $components.Add("<Component Id=`"$id`" Directory=`"INSTALLFOLDER`"$sub Guid=`"*`"><File Source=`"$src`" KeyPath=`"yes`"/>$service</Component>")
+    $refs.Add("<ComponentRef Id=`"$id`"/>")
+}
+@"
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="2.0.0.2" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
+<MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/>
+<StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Agropecuaria CM Backend"/></StandardDirectory>
+$($components -join "`n")<Feature Id="Main" Title="Backend" Level="1">$($refs -join '')</Feature>
+</Package></Wix>
+"@ | Set-Content -Encoding UTF8 "$out/Service.wxs"
+& "$tools/wix.exe" build "$out/Service.wxs" -arch x64 -o "$out/Agropecuaria-CM-Backend-Staging-x64.msi"
+if ($LASTEXITCODE -ne 0) { throw 'Build MSI fallo.' }
+(Get-FileHash "$out/Agropecuaria-CM-Backend-Staging-x64.msi").Hash | Set-Content "$out/Agropecuaria-CM-Backend-Staging-x64.msi.sha256"

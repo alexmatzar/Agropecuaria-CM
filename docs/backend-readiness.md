@@ -24,7 +24,7 @@ Se verifican 17 de 24 criterios funcionales/técnicos de esta lista: 70.8%, apro
 | 16 | Conversión de legado con informe y conciliación | Verificado con datos ficticios |
 | 17 | Snapshot consistente y cifrado sin clonar sesiones | Verificado |
 | 18 | Imágenes con almacenamiento y sincronización | Pendiente |
-| 19 | Servicio Windows con TLS, ACL e identidad validados | Pendiente |
+| 19 | Servicio Windows con TLS, ACL e identidad validados | Implementado en Staging; pendiente aceptación final |
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | Conciliación/activación de backups con ventas no enviadas | Pendiente |
 | 22 | Compras, reabastecimiento y ajustes autorizados | Pendiente |
@@ -48,3 +48,7 @@ Altas, cambios de rol/estado y operaciones de contraseña quedan auditados. GET 
 Una sesión GitHub en el llavero no concede acceso a Google. Firebase real requiere autorización Google, proyecto nuevo y configuración de proveedor. La API y PostgreSQL necesitan alojamiento, región, gestión de secretos, respaldos y presupuesto aprobados antes de activar recursos facturables.
 
 No habilitar Production para ocultar pendientes de TLS/ACL o despliegue. Las pruebas de DPAPI CurrentUser en un runner Windows verifican esa cuenta, no una identidad de servicio dedicada en la laptop del cliente.
+
+## Preparación Windows (2026-11-29)
+
+Servicio de cuenta virtual, TLS loopback, DPAPI de máquina con ACL, exportación de recuperación y MSI implementados. La prueba de instalación real está en el job Windows; su resultado debe revisarse antes de distribuir el MSI. No se incrementa aún el porcentaje: faltan firma, renovación y aceptación de actualización/recuperación en Windows limpio. Ver [guía](windows-service.md).
