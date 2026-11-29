@@ -29,6 +29,16 @@ try {
     Start-Sleep -Seconds 3
     $null=Invoke-RestMethod 'https://127.0.0.1:5187/health'
     if((Get-FileHash (Join-Path $root '.data/security/keyring.json')).Hash -ne $keyBefore) { throw 'El reinicio cambio la clave.' }
+    Stop-Service Agropecuaria.LocalApi
+    $envelope=Join-Path $root '.data/security/keyring.json'
+    $restored=Join-Path $root '.data/security/restored-keyring.json'
+    & (Join-Path $env:ProgramFiles 'Agropecuaria CM Backend/security/Agropecuaria.Security.Cli.exe') recover $envelope $recovery $restored --windows-machine-dpapi
+    if($LASTEXITCODE -ne 0) { throw 'CLI de recuperacion fallo.' }
+    Move-Item $envelope (Join-Path $root '.data/security/original-keyring.json')
+    Move-Item $restored $envelope
+    Start-Service Agropecuaria.LocalApi
+    Start-Sleep -Seconds 3
+    $null=Invoke-RestMethod 'https://127.0.0.1:5187/health'
     Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + recuperacion + reinicio: OK'
 } finally {
     Msi '/x'
