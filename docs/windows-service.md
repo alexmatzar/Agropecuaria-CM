@@ -50,7 +50,15 @@ El aprovisionamiento falla conservando el estado para diagnóstico; detiene el s
 & "$env:ProgramFiles\Agropecuaria CM Backend\Export-Recovery.ps1" -Destination 'E:\Custodia\otro-archivo-nuevo.key'
 ```
 
-Revisar después HTTPS y habilitar `Set-Service Agropecuaria.LocalApi -StartupType Automatic`. Si existe base pero falta el sobre, restaurar por el procedimiento de backup/recuperación con Security.Cli, manteniendo originales. La recuperación de una máquina perdida exige clave externa y backup; DPAPI de esa máquina no es portable.
+Revisar después HTTPS y habilitar `Set-Service Agropecuaria.LocalApi -StartupType Automatic`. Si existe base pero falta el sobre, restaurar por el procedimiento de backup/recuperación con Security.Cli, manteniendo originales. El MSI incluye `security/Agropecuaria.Security.Cli.exe`. Con el servicio detenido, recuperar a un archivo nuevo (nunca sobre el sobre original), en PowerShell elevado:
+
+```powershell
+& "$env:ProgramFiles\Agropecuaria CM Backend\security\Agropecuaria.Security.Cli.exe" recover `
+  'E:\Backup\recovery-envelope.json' 'E:\Custodia\agropecuaria-recovery.key' `
+  'C:\ProgramData\AgropecuariaCM\.data\security\recovered-keyring.json' --windows-machine-dpapi
+```
+
+La adopción de la copia restaurada y el sobre exige conservar identidad de instalación, ACL y originales; no renombrarlos mientras el servicio esté activo. La conciliación de ventas aún no enviadas sigue siendo otro criterio pendiente. La recuperación de una máquina perdida exige clave externa y backup; DPAPI de esa máquina no es portable.
 
 Diagnóstico: visor de eventos Application/Service Control Manager y `Get-Service Agropecuaria.LocalApi`. Para instalar/desinstalar con log: `msiexec /i <ruta.msi> /l*v <ruta.log>` y `msiexec /x <ruta.msi> /l*v <ruta.log>`. La desinstalación detiene/elimina el servicio y sus binarios; conserva ProgramData, claves y certificados. No se eliminan automáticamente recursos de confianza que pueden hacer falta al reinstalar. Tras retirar definitivamente la instalación, un administrador debe retirar de My y Root solo el certificado cuyo thumbprint figura en service.json, después de custodiar datos y recuperación.
 

@@ -10,6 +10,7 @@ var keyPath = Path.Combine(data, "security", "keyring.json");
 var dbPath = Path.Combine(data, "local.secure.db");
 var master = Environment.GetEnvironmentVariable("AGROPECUARIA_MASTER_PASSWORD");
 bool dpapi = args.Contains("--windows-dpapi");
+bool machineDpapi = args.Contains("--windows-machine-dpapi");
 string Required(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : throw new ArgumentException($"Falta {name}.");
 string Arg(int index) => args.Length > index && !args[index].StartsWith("--", StringComparison.Ordinal) ? args[index] : throw new ArgumentException("Falta ruta requerida.");
 byte[]? key = null;
@@ -74,11 +75,11 @@ try
             if (!Arg(1).EndsWith(".key", StringComparison.OrdinalIgnoreCase) && !Arg(1).EndsWith(".recovery-key", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Use extensión .key o .recovery-key para el material de recuperación.");
             if (File.Exists(dbPath)) throw new IOException("Ya existe una base segura; no se reemplazan sus claves.");
-            key = KeyVault.Create(keyPath, Arg(1), master, dpapi);
+            key = KeyVault.Create(keyPath, Arg(1), master, dpapi, machineDpapi);
             Console.WriteLine("Sobre de clave y material de recuperación creados. Guarde la recuperación fuera del equipo.");
             break;
         case "recover":
-            KeyVault.Recover(Arg(1), Arg(2), Arg(3), master, dpapi);
+            KeyVault.Recover(Arg(1), Arg(2), Arg(3), master, dpapi, machineDpapi);
             Console.WriteLine("Nuevo sobre creado. No se modificaron la base ni el sobre original.");
             break;
         case "bootstrap-admin":
@@ -115,7 +116,7 @@ try
             }
             break;
         default:
-            Console.Error.WriteLine("Uso: enroll | init <recovery.key> [--windows-dpapi] | backup <carpeta-nueva> | recover <sobre> <recovery.key> <nuevo-sobre> [--windows-dpapi] | legacy-plan <copia.db> <informe.json> <convención> [selección-por-código.json] | legacy-import <copia.db> <carpeta-nueva> <informe.json>. Cuentas locales legacy: solo pruebas explícitas.");
+            Console.Error.WriteLine("Uso: enroll | init <recovery.key> [--windows-dpapi | --windows-machine-dpapi] | backup <carpeta-nueva> | recover <sobre> <recovery.key> <nuevo-sobre> [--windows-dpapi | --windows-machine-dpapi] | legacy-plan <copia.db> <informe.json> <convención> [selección-por-código.json] | legacy-import <copia.db> <carpeta-nueva> <informe.json>. Cuentas locales legacy: solo pruebas explícitas.");
             Environment.ExitCode = 2;
             break;
     }

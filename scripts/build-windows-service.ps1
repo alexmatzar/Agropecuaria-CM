@@ -6,6 +6,8 @@ New-Item -ItemType Directory -Path "$out/payload" -Force | Out-Null
 $env:NUGET_HTTP_CACHE_PATH=Join-Path $PWD '.cache/nuget-http'
 dotnet publish src/Agropecuaria.LocalApi -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o "$out/payload"
 if ($LASTEXITCODE -ne 0) { throw 'Publish fallo.' }
+dotnet publish tools/Agropecuaria.Security.Cli -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o "$out/payload/security"
+if ($LASTEXITCODE -ne 0) { throw 'Publish Security.Cli fallo.' }
 Copy-Item installer/windows/*.ps1 "$out/payload"
 $tools=Join-Path $PWD '.cache/wix4'
 if (-not (Test-Path "$tools/wix.exe")) {
