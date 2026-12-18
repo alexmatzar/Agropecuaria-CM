@@ -30,12 +30,23 @@ public sealed class CloudIntegrationTests
         Assert.Equal("Offline", (await offline.Content.ReadFromJsonAsync<SyncStatus>())!.State);
         Assert.Equal(482_000_000, Assert.Single((await source.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
 
+        var purchase = new InventoryRequest(Guid.NewGuid(), "Purchase",
+            [new(product.ProductId, "Quintal", 1, 40000)], "Proveedor 1", "FAC-88");
+        var loss = new InventoryRequest(Guid.NewGuid(), "Decrease",
+            [new(product.ProductId, "Ounce", 8)], Reason: "Merma");
+        (await source.Http.PostAsJsonAsync("api/admin/inventory", purchase)).EnsureSuccessStatusCode();
+        (await source.Http.PostAsJsonAsync("api/admin/inventory", purchase)).EnsureSuccessStatusCode();
+        (await source.Http.PostAsJsonAsync("api/admin/inventory", loss)).EnsureSuccessStatusCode();
+        Assert.Equal(581_500_000, Assert.Single((await source.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
         demo.StartAuthority(); await AutomaticallySynchronized(source.Http);
         using var reader = demo.StartTerminal(commercial: true); await demo.ReadyAsync(reader.Http);
         await FirebaseIntegrationTests.Login(reader.Http, demo.Email, demo.Password);
         (await reader.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
         await Synchronized(reader.Http);
-        Assert.Equal(482_000_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
+        Assert.Equal(HttpStatusCode.Conflict, (await reader.Http.PostAsJsonAsync("api/admin/inventory", purchase)).StatusCode);
+        var history = await reader.Http.GetFromJsonAsync<List<InventoryDocument>>("api/admin/inventory");
+        Assert.Equal(new[] { loss.OperationId, purchase.OperationId }, history!.Select(x => x.OperationId));
+        Assert.Equal(581_500_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
         Assert.Equal(receipt, Assert.Single((await reader.Http.GetFromJsonAsync<List<SaleResult>>("api/sales"))!));
         Assert.Equal(HttpStatusCode.Conflict, (await reader.Http.PostAsJsonAsync("api/sales", request)).StatusCode);
 
@@ -47,7 +58,7 @@ public sealed class CloudIntegrationTests
         Assert.Equal(HttpStatusCode.Conflict, (await source.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), request.Lines))).StatusCode);
         (await replacement.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(product.ProductId, "Pound", 1)]))).EnsureSuccessStatusCode();
         await Synchronized(replacement.Http); await Synchronized(reader.Http);
-        Assert.Equal(481_000_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
+        Assert.Equal(580_500_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
         Assert.Equal(2, (await reader.Http.GetFromJsonAsync<List<SaleResult>>("api/sales"))!.Count);
     }
     private static async Task Synchronized(HttpClient http)

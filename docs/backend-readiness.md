@@ -1,8 +1,8 @@
 # Estado del backend MVP
 
-Fecha: 2026-11-01. Alcance: primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
+Alcance del MVP. primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
 
-Se verifican 17 de 24 criterios funcionales/técnicos de esta lista: 70.8%, aproximadamente 71%. Es un conteo sin ponderación; no mide horas ni esfuerzo restante. Los pendientes incluyen tareas grandes y requisitos de producción.
+Se verifican 18 de 24 criterios funcionales y técnicos de esta lista (75 %). Es un conteo sin ponderación; no mide horas ni esfuerzo restante. Los pendientes incluyen tareas grandes y requisitos de producción.
 
 | # | Criterio | Estado |
 |---|---|---|
@@ -27,7 +27,7 @@ Se verifican 17 de 24 criterios funcionales/técnicos de esta lista: 70.8%, apro
 | 19 | Servicio Windows con TLS, ACL e identidad validados | Implementado en Staging; pendiente aceptación final |
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | Conciliación/activación de backups con ventas no enviadas | Pendiente |
-| 22 | Compras, reabastecimiento y ajustes autorizados | Pendiente |
+| 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
 | 23 | Pagos, caja, descuentos y devoluciones | Pendiente |
 | 24 | Instalación/actualización y aceptación en Windows limpio | Pendiente |
 
@@ -51,4 +51,4 @@ No habilitar Production para ocultar pendientes de TLS/ACL o despliegue. Las pru
 
 ## Preparación Windows (2026-11-29)
 
-Servicio de cuenta virtual, TLS loopback, DPAPI de máquina con ACL, exportación de recuperación y MSI implementados. La prueba de instalación real está en el job Windows; su resultado debe revisarse antes de distribuir el MSI. No se incrementa aún el porcentaje: faltan firma, renovación y aceptación de actualización/recuperación en Windows limpio. Ver [guía](windows-service.md).
+Servicio de cuenta virtual, TLS loopback, DPAPI de máquina con ACL, exportación de recuperación y MSI implementados. La prueba de instalación real está en el job Windows; su resultado debe revisarse antes de distribuir el MSI. La [prueba de instalación en Windows](https://github.com/alexmatzar/Agropecuaria-CM/actions/runs/46316874030) pasó. El criterio 19 sigue abierto hasta validar firma, renovación y actualización en Windows limpio. Ver [guía](windows-service.md).

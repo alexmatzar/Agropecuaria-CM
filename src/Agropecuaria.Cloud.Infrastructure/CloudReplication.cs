@@ -104,6 +104,7 @@ public sealed class CloudReplication(Func<NpgsqlConnection> open)
         switch (envelope.Kind)
         {
             case "ProductRegistered": Product(connection, transaction, envelope); break;
+            case Inventory.Event: ApplyInventory(connection, transaction, envelope); break;
             case "SaleCompleted": Sale(connection, transaction, envelope); break;
             case "LegacyRecordArchived": Legacy(connection, transaction, envelope); break;
         }
@@ -142,6 +143,46 @@ public sealed class CloudReplication(Func<NpgsqlConnection> open)
                 [.. scope, ("id", product.Id), ("unit", price.Unit), ("price", price.UnitPriceMinor)]);
         if (product.StockBase != 0) Movement(connection, transaction, envelope, 0, product.Id, product.StockBase, "Opening");
     }
+    private static void ApplyInventory(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope)
+    {
+        var scope = Scope(envelope.TenantId, envelope.StoreId);
+        var doc = Inventory.Validate(envelope, id =>
+        {
+            using var cmd = Command(db, tx, """
+                SELECT dimension,stock_base FROM cloud_products
+                WHERE tenant_id=@tenant AND store_id=@store AND id=@id FOR UPDATE
+                """, [.. scope, ("id", id)]);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read() || !Enum.TryParse<ProductDimension>(reader.GetString(0), out var dimension))
+                throw new RuleViolation("Producto de inventario inexistente.");
+            return (dimension, reader.GetInt64(1));
+        });
+        // A changed membership requires reconciliation, not revocation of the whole device.
+        if (Scalar(db, tx, """
+            SELECT role FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
+            AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
+            """, [.. scope, ("actor", doc.OperatorId.ToString())]) is not "Admin")
+            throw new OperationConflict("Se requiere conciliación de permisos para este movimiento.");
+        if (Execute(db, tx, """
+            INSERT INTO cloud_inventory_documents(tenant_id,store_id,operation_id,operator_id,supplier_key,reference_key,document_json)
+            VALUES(@tenant,@store,@id,@actor,@supplier,@reference,CAST(@json AS jsonb))
+            ON CONFLICT(tenant_id,store_id,supplier_key,reference_key) DO NOTHING
+            """, [.. scope, ("id", doc.OperationId), ("actor", doc.OperatorId.ToString()),
+            ("supplier", Inventory.PurchaseKey(doc.Supplier)), ("reference", Inventory.PurchaseKey(doc.Reference)),
+            ("json", JsonSerializer.Serialize(doc))]) != 1)
+            throw new OperationConflict("Compra ya registrada para ese proveedor.");
+        for (var index = 0; index < doc.Lines.Count; index++)
+        {
+            var line = doc.Lines[index];
+            if (Execute(db, tx, """
+                UPDATE cloud_products SET stock_base=@after
+                WHERE tenant_id=@tenant AND store_id=@store AND id=@id AND stock_base=@before
+                """, [.. scope, ("after", line.AfterBase), ("id", line.ProductId), ("before", line.BeforeBase)]) != 1)
+                throw new OperationConflict("No se pudo conciliar el inventario.");
+            Movement(db, tx, envelope, index, line.ProductId, line.DeltaBase, doc.Kind);
+        }
+    }
+
     private static void Sale(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope)
     {
         var payload = BusinessEvents.Sale(envelope); var sale = payload.Sale;

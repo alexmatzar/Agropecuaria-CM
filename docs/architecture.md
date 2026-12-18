@@ -27,7 +27,7 @@ Monolito modular local y otro despliegue modular de nube. Cloud.Api implementa i
 
 `Domain` no depende de UI, HTTP, SQLite ni Windows. `Application` define los puertos de persistencia y sincronización y coordina ciclos de envío. `Infrastructure` implementa SQL y transporte. `LocalApi` es la raíz de composición y administra el ciclo de vida Windows/console. `Contracts` contiene exclusivamente DTOs. `Client` solo conoce HTTP/Contracts. `Desktop.Wpf` usa MVVM y el cliente; no referencia el dominio ni la base.
 
-La transacción del caso de uso está implementada por el adaptador de persistencia en esta primera etapa, respetando el puerto definido por Application. Se extraerán políticas adicionales a Domain/Application conforme se migren compras, descuentos y devoluciones; no se introduce un repositorio genérico por cada tabla.
+La transacción del caso de uso está implementada por el adaptador de persistencia en esta primera etapa, respetando el puerto definido por Application. Se extraerán políticas adicionales a Domain/Application conforme se migren descuentos y devoluciones; no se introduce un repositorio genérico por cada tabla.
 
 ## Flujo de una venta y sincronización
 
@@ -78,6 +78,6 @@ Están implementados backups locales consistentes y cifrados, sin sesiones, con 
 
 ## Estado verificable
 
-Implementados: proyectos separados, API local, SQLite v4 cifrada, identidad central Firebase, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, cierre de venta con actor, ledger, outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
+Implementados: proyectos separados, API local, SQLite v5 cifrada, identidad central Firebase, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, cierre de venta con actor, ledger, outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
 
 El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Pendientes: proyecto Firebase real, despliegue PostgreSQL administrado, imágenes, invitación de cuentas existentes, auditoría operativa completa, recuperación de backups con pendientes, pantalla de login/administración WPF, migración del negocio real, impuestos, caja, impresoras, HTTPS/ACL/instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).

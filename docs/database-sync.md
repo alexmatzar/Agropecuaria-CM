@@ -8,7 +8,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v4: 17 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v5: 18 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
@@ -18,14 +18,14 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v4 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v5 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
 | Grupo | Tablas |
 |---|---|
 | Instalación y catálogo | installation, products, product_details, prices |
-| Operación transaccional | operations, sales, sale_lines, inventory_movements, outbox |
+| Operación transaccional | operations, sales, sale_lines, inventory_documents, inventory_movements, outbox |
 | Caché de identidad y auditoría | operators, sessions, cloud_sessions, security_audit |
 | Replicación | replication_state, replication_inbox |
 | Conservación de legado | legacy_records, legacy_blobs |
@@ -42,9 +42,35 @@ erDiagram
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 17 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 18 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
+
+## Compras y ajustes
+
+El administrador con sesión vigente puede usar `POST /api/admin/inventory` aunque la nube esté caída. El servicio obtiene el operador desde la sesión. `GET /api/admin/inventory` devuelve al administrador los 100 documentos más recientes en orden de registro local, con sus costos y los saldos por línea. El historial queda bloqueado durante la restauración inicial.
+
+Ejemplo para una compra de un quintal a Q400.00. Sustituir el identificador del producto por el del catálogo y generar un identificador de operación por documento.
+
+```json
+{
+  "operationId": "dcd60b23-e1d3-4071-8371-84201bca9ec2",
+  "kind": "Purchase",
+  "supplier": "Finca Norte",
+  "reference": "FAC-88",
+  "lines": [
+    { "productId": "09369892-bd8f-4cbc-9423-9ad985ef82d1", "unit": "Quintal", "quantity": 1, "unitCostMinor": 40000 }
+  ]
+}
+```
+
+- Para compras, el costo por unidad de entrada se expresa en centavos de GTQ. Se redondea cada línea al centavo, con mitades hacia arriba. Los precios de venta se mantienen. La referencia es única por proveedor y sucursal tras recortar espacios externos, normalizar Unicode y convertir a mayúsculas. Usar un identificador estable del proveedor y la referencia completa con serie.
+- Para una corrección usar `Increase` o `Decrease`, cantidad positiva y `reason` obligatorio. Omitir proveedor, referencia y costos. No se puede reducir el saldo por debajo de cero.
+- Se admiten hasta 100 productos distintos por documento. Se puede comprar por quintal y vender por libra aunque el catálogo solo tenga precio por libra. La unidad debe coincidir con la dimensión del producto.
+- Ante pérdida de respuesta, repetir el mismo cuerpo con su `operationId`. Un identificador reutilizado con otro cuerpo o una referencia duplicada devuelve 409. El documento, los movimientos, el saldo, la auditoría, el resultado y el evento se guardan en la misma transacción.
+- La migración [004](../src/Agropecuaria.Cloud.Infrastructure/Migrations/004_inventory_documents.sql) incorpora los documentos en PostgreSQL. Actualizar el servidor y las réplicas antes de emitir `InventoryRecorded`. Una versión anterior no reconoce el evento. Guardar una copia cifrada antes de abrir una base v4 con v5.
+- PostgreSQL autentica al dispositivo escritor y verifica que el operador indicado conserve el rol Admin activo en la sucursal. Si perdió ese permiso, el evento queda pendiente de conciliación y se detiene el envío ordenado. Las réplicas recalculan costos y saldos antes de aplicar la página. No se vuelve a emitir el movimiento.
+- El costo documentado sirve para consultar compras. La valoración del inventario, cuentas por pagar, pagos al proveedor y facturación fiscal quedan fuera de este flujo.
 
 ## PostgreSQL y migraciones SQL
 
@@ -162,7 +188,7 @@ bash scripts/cloud-dev.sh test
 bash scripts/cloud-dev.sh test-postgres
 ```
 
-La suite actual incluye 95 casos portables (82 generales, 10 PostgreSQL, 2 de Firebase y 1 de integración completa) y una prueba DPAPI exclusiva de Windows. La primera ejecución de CI verifica el backend en Linux y otro trabajo valida Windows/WPF. Cada prueba PostgreSQL usa un esquema temporal propio y lo elimina al terminar. El resultado verificable está en GitHub Actions.
+La suite actual incluye 100 casos portables (86 generales, 11 PostgreSQL, 2 de Firebase y 1 de integración completa) y dos pruebas DPAPI exclusivas de Windows. La primera ejecución de CI verifica el backend en Linux y otro trabajo valida Windows/WPF. Cada prueba PostgreSQL usa un esquema temporal propio y lo elimina al terminar. El resultado verificable está en GitHub Actions.
 
 Para probar manualmente los servidores, preparar claves y configuración, levantar Auth Emulator y PostgreSQL y usar:
 
@@ -180,6 +206,6 @@ En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), B
 
 Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, imágenes, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR ensayadas, reactivación segura de backups con pendientes y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
-No hay aún edición remota de catálogo, compras, devoluciones, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
+No hay aún edición remota de catálogo, devoluciones, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 
 Referencias: [locks PostgreSQL](https://www.postgresql.org/docs/18/explicit-locking.html), [construcción local](https://www.postgresql.org/docs/18/install-make.html), [autenticación SCRAM](https://www.postgresql.org/docs/18/auth-password.html), [SQLite Backup API](https://www.sqlite.org/backup.html).

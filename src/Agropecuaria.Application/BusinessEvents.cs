@@ -15,7 +15,7 @@ public static class BusinessEvents
         if (envelope.EventId == Guid.Empty || envelope.TenantId == Guid.Empty || envelope.StoreId == Guid.Empty ||
             envelope.DeviceId == Guid.Empty || envelope.Sequence <= 0 || envelope.SchemaVersion != 1 ||
             string.IsNullOrWhiteSpace(envelope.Payload) || Encoding.UTF8.GetByteCount(envelope.Payload) > 262_144 ||
-            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or "LegacyRecordArchived"))
+            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"))
             throw new RuleViolation("Evento de negocio inválido o versión no admitida.");
     }
     public static T Payload<T>(SyncEnvelope envelope)

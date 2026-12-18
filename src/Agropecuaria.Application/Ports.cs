@@ -7,6 +7,8 @@ public sealed record InstallationIdentity(Guid TenantId, Guid StoreId, Guid Devi
 public interface IPosStore
 {
     void Initialize();
+    InventoryDocument RecordInventory(InventoryRequest request, OperatorIdentity actor);
+    IReadOnlyList<InventoryDocument> ListInventory(OperatorIdentity actor, int limit = 100);
     ProductView CreateProduct(CreateProductRequest request, OperatorIdentity? actor = null);
     IReadOnlyList<ProductView> ListProducts();
     SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity? actor = null);

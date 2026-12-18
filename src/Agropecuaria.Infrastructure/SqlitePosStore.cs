@@ -27,7 +27,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         }
         using var transaction = connection.BeginTransaction();
         var version = Convert.ToInt32(Scalar(connection, transaction, "PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version > 4) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
+        if (version > 5) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
         if (version == 0)
         {
             Execute(connection, transaction, """
@@ -77,6 +77,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 2) InitializeSecurity(connection, transaction);
         if (version < 3) InitializeCloudSecurity(connection, transaction);
         if (version < 4) InitializeReplication(connection, transaction);
+        if (version < 5) InitializeInventory(connection, transaction);
         transaction.Commit();
     }
 
@@ -202,7 +203,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (actor != null)
         {
             var user = RequireOperator(connection, transaction, actor);
-            if (user.MustChange || (kind is "ProductRegistered" or "LegacyRecordArchived" && user.Role != OperatorRole.Admin) ||
+            if (user.MustChange || (kind is "ProductRegistered" or "LegacyRecordArchived" or Inventory.Event && user.Role != OperatorRole.Admin) ||
                 (kind == "SaleCompleted" && user.Role is not (OperatorRole.Admin or OperatorRole.Cashier))) throw new AccessDenied();
         }
         using (var command = Command(connection, transaction, "SELECT kind,request_hash,result_json FROM operations WHERE id=$id", ("$id", operationId.ToString())))

@@ -12,7 +12,7 @@ Actualización 2026-11-01: [ADR 004](database-sync.md) incorpora PostgreSQL prob
 | Cloud.Api | Verificar identidad y consultar autorización vigente por negocio/sucursal | HTTP local de desarrollo, producción bloqueada |
 | CloudDirectory | Membresías, rol, activo, cambio obligatorio y versión | Probado con PostgreSQL 18.6 real y SQLite de desarrollo |
 | LocalApi / futuro servicio Windows | Sesión opaca local, casos de uso, persistencia y outbox | Implementado y probado en Mac |
-| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v4, probado |
+| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v5, probado |
 | WPF | Presentación mediante contratos REST | Base de consulta; login pendiente |
 | PostgreSQL / almacenamiento de objetos | Datos comerciales centrales / imágenes | Sync comercial probado localmente; imágenes y despliegue pendientes |
 

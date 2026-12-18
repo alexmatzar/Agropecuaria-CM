@@ -180,6 +180,9 @@ app.MapPost("/api/auth/password", async (ChangePasswordRequest request, HttpCont
     return Results.NoContent();
 }).RequireAuthorization().RequireRateLimiting("credentials");
 var admin = app.MapGroup("/api/admin").RequireAuthorization("Admin");
+admin.MapPost("/inventory", (InventoryRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.RecordInventory(request, Actor(context))));
+admin.MapGet("/inventory", (HttpContext context, IPosStore pos) => Results.Ok(pos.ListInventory(Actor(context))));
 admin.MapPost("/sync/run", async (SyncCoordinator sync, CancellationToken ct) =>
 { await sync.RunOnceAsync(ct); return Results.Ok(sync.Status); });
 admin.MapPost("/sync/enroll", async (EnrollSyncRequest request, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>

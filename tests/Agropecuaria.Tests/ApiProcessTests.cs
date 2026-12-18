@@ -116,6 +116,14 @@ public sealed class ApiProcessTests
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/users")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/admin/users", new CreateUserRequest("attacker", "Attacker", "Admin", changedPassword))).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Admin", true))).StatusCode);
+            var purchase = new InventoryRequest(Guid.NewGuid(), "Purchase", [new(productId, "Piece", 3, 75)], "Finca", "F-42");
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/admin/inventory", purchase)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/inventory")).StatusCode);
+            (await admin.PostAsJsonAsync("api/admin/inventory", purchase)).EnsureSuccessStatusCode();
+            var history = await admin.GetFromJsonAsync<List<InventoryDocument>>("api/admin/inventory");
+            Assert.Equal(225, Assert.Single(history!).TotalCostMinor);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("api/admin/inventory",
+                purchase with { OperationId = Guid.NewGuid() })).StatusCode);
             using var sale = await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)]));
             sale.EnsureSuccessStatusCode();
             using var auditResponse = await admin.GetAsync("api/admin/audit"); auditResponse.EnsureSuccessStatusCode();

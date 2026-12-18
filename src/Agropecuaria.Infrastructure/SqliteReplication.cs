@@ -134,6 +134,7 @@ public sealed partial class SqlitePosStore : IReplicationStore
                 object result = envelope.Kind switch
                 {
                     "ProductRegistered" => ReplayProduct(connection, transaction, envelope),
+                    Inventory.Event => ReplayInventory(connection, transaction, envelope),
                     "SaleCompleted" => ReplaySale(connection, transaction, envelope),
                     "LegacyRecordArchived" => ReplayLegacy(connection, transaction, envelope),
                     _ => throw new ReplicationRejected()

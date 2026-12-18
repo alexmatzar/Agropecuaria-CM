@@ -12,7 +12,7 @@ Login y cambio de cuenta requieren internet; una sesión validada permite contin
 
 ## 3. Operación de caja completa
 
-Carrito WPF, entrada manual/lector sin asumir longitud única, medios de pago, caja, compras/reabastecimiento, descuentos autorizados, cancelaciones/devoluciones mediante movimientos compensatorios, lotes/vencimientos, recibos persistidos e impresión reintentable independiente de la venta. Acordar impuestos y requisitos fiscales antes de implementar facturación.
+La API de compras y ajustes ya registra reabastecimiento y costos. Quedan pendientes el carrito WPF, entrada manual/lector sin asumir longitud única, medios de pago, caja, descuentos autorizados, cancelaciones/devoluciones mediante movimientos compensatorios, lotes/vencimientos, recibos persistidos e impresión reintentable independiente de la venta. Acordar impuestos y requisitos fiscales antes de implementar facturación.
 
 ## 4. Nube real y sincronización bidireccional
 
