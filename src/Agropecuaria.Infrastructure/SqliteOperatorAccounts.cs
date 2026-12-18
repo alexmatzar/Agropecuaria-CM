@@ -118,7 +118,7 @@ public sealed partial class SqlitePosStore
         Execute(connection, transaction, "UPDATE sessions SET idle_expires_at=$idle WHERE token_hash=$hash",
             ("$idle", Timestamp(Now.AddMinutes(30))), ("$hash", TokenHash(token)));
         transaction.Commit();
-        return new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange) { SessionHash = TokenHash(token) };
+        return new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange, row.MaxDiscountBasisPoints, row.Version) { SessionHash = TokenHash(token) };
     }
     public void Logout(string token)
     {
@@ -132,9 +132,9 @@ public sealed partial class SqlitePosStore
     public IReadOnlyList<UserView> ListUsers(OperatorIdentity actor)
     {
         using var connection = Open(); using var transaction = connection.BeginTransaction(); RequireAdmin(connection, transaction, actor);
-        using var command = Command(connection, transaction, "SELECT id,username,display_name,role,active,must_change FROM operators ORDER BY username");
+        using var command = Command(connection, transaction, "SELECT id,username,display_name,role,active,must_change,max_discount_bps,cloud_version FROM operators ORDER BY username");
         using var reader = command.ExecuteReader(); var users = new List<UserView>();
-        while (reader.Read()) users.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetBoolean(4), reader.GetBoolean(5)));
+        while (reader.Read()) users.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetInt32(6), reader.GetInt64(7)));
         return users;
     }
     public UserView CreateUser(OperatorIdentity actor, CreateUserRequest request)
@@ -156,11 +156,12 @@ public sealed partial class SqlitePosStore
         if (row.Active && row.Role == OperatorRole.Admin && (!request.IsActive || role != OperatorRole.Admin) &&
             (long)Scalar(connection, transaction, "SELECT COUNT(*) FROM operators WHERE active=1 AND role='Admin'")! <= 1)
             throw new OperationConflict("No se puede desactivar o degradar al último administrador.");
-        Execute(connection, transaction, "UPDATE operators SET role=$role,active=$active WHERE id=$id",
-            ("$role", role.ToString()), ("$active", request.IsActive ? 1 : 0), ("$id", userId.ToString()));
+        var limit = SalePricing.UpdatedLimit(row.View, request);
+        Execute(connection, transaction, "UPDATE operators SET role=$role,active=$active,max_discount_bps=$limit,cloud_version=cloud_version+1 WHERE id=$id",
+            ("$limit", limit), ("$role", role.ToString()), ("$active", request.IsActive ? 1 : 0), ("$id", userId.ToString()));
         RevokeSessions(connection, transaction, userId);
         AuditWrite(connection, transaction, actor.Id, request.IsActive ? "UserRoleOrStatusChanged" : "UserDisabled", userId, Now);
-        transaction.Commit(); return row.View with { Role = role.ToString(), IsActive = request.IsActive };
+        transaction.Commit(); return row.View with { Role = role.ToString(), IsActive = request.IsActive, MaxDiscountBasisPoints = limit, Version = row.Version + 1 };
     }
     public void ResetPassword(OperatorIdentity actor, Guid userId, string newPassword)
     {
@@ -240,17 +241,17 @@ public sealed partial class SqlitePosStore
     }
     private static string TokenHash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     private sealed record OperatorRow(Guid Id, string Username, string DisplayName, OperatorRole Role,
-        string PasswordHash, bool Active, bool MustChange, int FailedAttempts, DateTimeOffset? LockedUntil)
+        string PasswordHash, bool Active, bool MustChange, int FailedAttempts, DateTimeOffset? LockedUntil, int MaxDiscountBasisPoints, long Version)
     {
-        public UserView View => new(Id, Username, DisplayName, Role.ToString(), Active, MustChange);
+        public UserView View => new(Id, Username, DisplayName, Role.ToString(), Active, MustChange, MaxDiscountBasisPoints, Version);
     }
     private static OperatorRow? FindOperator(SqliteConnection connection, SqliteTransaction transaction, string column, string value)
     {
         if (column is not ("id" or "username")) throw new ArgumentException("Columna inválida.");
-        using var command = Command(connection, transaction, $"SELECT id,username,display_name,role,password_hash,active,must_change,failed_attempts,locked_until FROM operators WHERE {column}=$value", ("$value", value));
+        using var command = Command(connection, transaction, $"SELECT id,username,display_name,role,password_hash,active,must_change,failed_attempts,locked_until,max_discount_bps,cloud_version FROM operators WHERE {column}=$value", ("$value", value));
         using var reader = command.ExecuteReader();
         return !reader.Read() ? null : new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2),
             Parse<OperatorRole>(reader.GetString(3)), reader.GetString(4), reader.GetBoolean(5), reader.GetBoolean(6), reader.GetInt32(7),
-            reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture));
+            reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture), reader.GetInt32(9), reader.GetInt64(10));
     }
 }

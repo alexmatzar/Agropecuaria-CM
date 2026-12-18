@@ -52,6 +52,32 @@ public sealed class CloudDirectoryTests : IDisposable
         Assert.Equal("Viewer", reopened.Get(owner.TenantId, owner.StoreId, "cashier")!.Role);
     }
     [Fact]
+    public void OnlyActiveAdminsCanGrantVersionedLimitsToIndividualCashiers()
+    {
+        var first = directory.Add(owner, "a", "a@example.test", "Cashier A", "Cashier");
+        var second = directory.Add(owner, "b", "b@example.test", "Cashier B", "Cashier");
+        var manager = directory.Add(owner, "boss", "boss@example.test", "Manager", "Admin");
+        directory.SetPasswordChange(owner, manager.Id, false);
+        manager = directory.GetById(owner.TenantId, owner.StoreId, manager.Id)!;
+        var grant = new UpdateUserRequest("Cashier", true, 725, first.Version);
+        Assert.Throws<AccessDenied>(() => directory.Update(first, first.Id, grant));
+        Assert.Throws<RuleViolation>(() => directory.Update(owner, first.Id, grant with { ExpectedVersion = null }));
+        Assert.Throws<RuleViolation>(() => directory.Update(owner, first.Id, grant with { MaxDiscountBasisPoints = 10001 }));
+        Assert.Throws<RuleViolation>(() => directory.Update(owner, first.Id, grant with { MaxDiscountBasisPoints = -1 }));
+        Assert.Throws<RuleViolation>(() => directory.Update(owner, first.Id, grant with { Role = "Viewer" }));
+        var updated = directory.Update(manager, first.Id, grant);
+        Assert.Equal(725, updated.View.MaxDiscountBasisPoints);
+        Assert.Equal(0, directory.List(owner).Single(u => u.Id == second.Id).MaxDiscountBasisPoints);
+        Assert.Throws<OperationConflict>(() => directory.Update(owner, first.Id, grant with { MaxDiscountBasisPoints = 300 }));
+        var log = Assert.Single(directory.AccountAudit(owner), x => x.ActorUid == manager.Uid && x.SubjectId == first.Id);
+        Assert.Contains("725", log.DetailsJson);
+        var revoked = directory.Update(owner, first.Id, new("Cashier", true, 0, updated.Version));
+        Assert.Equal(0, revoked.MaxDiscountBasisPoints);
+        directory.Update(manager, first.Id, grant with { ExpectedVersion = revoked.Version });
+        directory.Update(owner, first.Id, new("Viewer", true));
+        Assert.Equal(0, directory.Update(owner, first.Id, new("Cashier", true)).MaxDiscountBasisPoints);
+    }
+    [Fact]
     public void MembershipIdFromAnotherTenantCannotBeModified()
     {
         var other = directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "other-owner", "other@example.test", "Other");

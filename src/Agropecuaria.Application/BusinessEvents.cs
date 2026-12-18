@@ -16,7 +16,7 @@ public static class BusinessEvents
             envelope.DeviceId == Guid.Empty || envelope.Sequence <= 0 || envelope.SchemaVersion != 1 ||
             string.IsNullOrWhiteSpace(envelope.Payload) || Encoding.UTF8.GetByteCount(envelope.Payload) > 262_144 ||
             envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"
-                or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved))
+                or SaleAdjustments.Returned or SaleAdjustments.Voided or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved))
             throw new RuleViolation("Evento de negocio inválido o versión no admitida.");
     }
     public static T Payload<T>(SyncEnvelope envelope)
@@ -56,17 +56,17 @@ public static class BusinessEvents
         if (sale.Sale == null || sale.Sale.SaleId == Guid.Empty || sale.Sale.Currency != "GTQ" || sale.Sale.TotalMinor < 0 ||
             sale.Sale.RecordedAtUtc != envelope.CreatedAtUtc || sale.Lines is not { Count: > 0 and <= 100 })
             throw new RuleViolation("Venta replicada inválida.");
-        if (envelope.Kind == "SaleCompleted" && (sale.Cash != null || sale.Sale.ShiftId != null || sale.Sale.ChangeMinor != null))
+        if (envelope.Kind == "SaleCompleted" && (sale.Discount != null || sale.Cash != null || sale.Sale.ShiftId != null || sale.Sale.ChangeMinor != null))
             throw new RuleViolation("La venta histórica no admite datos de caja.");
-        long total = 0;
         foreach (var line in sale.Lines)
         {
             if (line == null || line.ProductId == Guid.Empty || string.IsNullOrWhiteSpace(line.Name) || line.Name.Length > 200 ||
                 line.QuantityBase <= 0 || line.UnitPriceMinor < 0 || line.TotalMinor != Quantities.LineTotalMinor(line.UnitPriceMinor, line.Quantity))
                 throw new RuleViolation("Línea de venta replicada inválida.");
-            total = checked(total + line.TotalMinor);
         }
-        if (total != sale.Sale.TotalMinor) throw new RuleViolation("Total de venta no conciliado.");
+        var quote = SalePricing.Price(sale.Lines, sale.Discount);
+        if (quote.TotalMinor != sale.Sale.TotalMinor || quote.DiscountMinor != sale.Sale.DiscountMinor)
+            throw new RuleViolation("Total o descuento de venta no conciliado.");
         return sale;
     }
     public static LegacyRecordPayload Legacy(SyncEnvelope envelope)

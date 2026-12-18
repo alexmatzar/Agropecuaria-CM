@@ -11,6 +11,10 @@ public interface IPosStore
     IReadOnlyList<InventoryDocument> ListInventory(OperatorIdentity actor, int limit = 100);
     ProductView CreateProduct(CreateProductRequest request, OperatorIdentity? actor = null);
     IReadOnlyList<ProductView> ListProducts();
+    SaleQuote QuoteSale(QuoteSaleRequest request, OperatorIdentity actor);
+    SaleDetails SaleDetails(Guid saleId, OperatorIdentity actor);
+    ReturnQuote QuoteReturn(Guid saleId, List<ReturnItem> lines, OperatorIdentity actor);
+    SaleAdjustment AdjustSale(Guid saleId, SaleAdjustmentRequest request, OperatorIdentity actor, bool voidSale);
     SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity actor);
     CashEntry OpenShift(OpenShiftRequest request, OperatorIdentity actor);
     CashEntry CountCash(CashCountRequest request, OperatorIdentity actor, bool close);

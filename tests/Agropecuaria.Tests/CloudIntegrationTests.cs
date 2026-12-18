@@ -87,6 +87,69 @@ public sealed class CloudIntegrationTests
         Assert.Equal(580_500_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
         Assert.Equal(2, (await reader.Http.GetFromJsonAsync<List<SaleResult>>("api/sales"))!.Count);
     }
+    [Fact]
+    public async Task OfflineDiscountRefundAndVoidAutomaticallyReconcileInADifferentTerminal()
+    {
+        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        await demo.BootstrapAsync();
+        demo.StartAuthority();
+        using var source = demo.StartTerminal(commercial: true);
+        var http = source.Http;
+        await demo.ReadyAsync(http);
+        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
+        var id = Guid.NewGuid();
+        var product = new CreateProductRequest(Guid.NewGuid(), id, "Alimento", "Weight", "Quintal", 5, [new("Pound", 500)]);
+        (await http.PostAsJsonAsync("api/products", product)).EnsureSuccessStatusCode();
+        await Synchronized(http);
+        demo.StopAuthority();
+        var shift = new OpenShiftRequest(Guid.NewGuid(), 5000);
+        (await http.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+        var request = new CreateSaleRequest(Guid.NewGuid(), [new(id, "Pound", 18)], shift.OperationId,
+            new(6000, 3000, CardReference: "C-303"), new("Promoción", new(BasisPoints: 1000)));
+        using var preview = await http.PostAsJsonAsync("api/sales/quote", new QuoteSaleRequest(request.Lines, request.Discount));
+        preview.EnsureSuccessStatusCode();
+        Assert.Equal(8100, (await preview.Content.ReadFromJsonAsync<SaleQuote>())!.TotalMinor);
+        using var paid = await http.PostAsJsonAsync("api/sales", request);
+        paid.EnsureSuccessStatusCode();
+        var sale = (await paid.Content.ReadFromJsonAsync<SaleResult>())!;
+        var path = $"api/admin/sales/{sale.SaleId}";
+        var items = new List<ReturnItem> { new(1, "Ounce", 32, true) };
+        using var refundQuote = await http.PostAsJsonAsync(path + "/returns/quote", items);
+        refundQuote.EnsureSuccessStatusCode();
+        Assert.Equal(900, (await refundQuote.Content.ReadFromJsonAsync<ReturnQuote>())!.TotalMinor);
+        var refund = new SaleAdjustmentRequest(Guid.NewGuid(), shift.OperationId, 2, "Excedente devuelto",
+            new(450, 450, CardReference: "RC-303"), items);
+        (await http.PostAsJsonAsync(path + "/returns", refund)).EnsureSuccessStatusCode();
+        (await http.PostAsJsonAsync(path + "/returns", refund)).EnsureSuccessStatusCode();
+        using var second = await http.PostAsJsonAsync("api/sales",
+            new CreateSaleRequest(Guid.NewGuid(), [new(id, "Pound", 1)], shift.OperationId, new(500)));
+        second.EnsureSuccessStatusCode();
+        var voidPath = $"api/admin/sales/{(await second.Content.ReadFromJsonAsync<SaleResult>())!.SaleId}";
+        var cancel = new SaleAdjustmentRequest(Guid.NewGuid(), shift.OperationId, 4, "Venta equivocada", new(500));
+        (await http.PostAsJsonAsync(voidPath + "/void", cancel)).EnsureSuccessStatusCode();
+        (await http.PostAsJsonAsync("api/cash/close", new CashCountRequest(Guid.NewGuid(), shift.OperationId, 5, 9650))).EnsureSuccessStatusCode();
+        demo.StartAuthority();
+        await AutomaticallySynchronized(http);
+        using var reader = demo.StartTerminal(commercial: true);
+        await demo.ReadyAsync(reader.Http);
+        await FirebaseIntegrationTests.Login(reader.Http, demo.Email, demo.Password);
+        (await reader.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
+        await Synchronized(reader.Http);
+        var detail = (await reader.Http.GetFromJsonAsync<SaleDetails>(path))!;
+        Assert.Equal(900, detail.Original.DiscountMinor);
+        Assert.Equal(900, Assert.Single(detail.Adjustments).TotalMinor);
+        Assert.Equal(new RefundBalance(4650, 2550, 0), detail.Available);
+        Assert.True((await reader.Http.GetFromJsonAsync<SaleDetails>(voidPath))!.Voided);
+        Assert.Equal(484_000_000, Assert.Single((await reader.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
+        var final = Assert.Single((await reader.Http.GetFromJsonAsync<CashHistory>("api/cash/shifts"))!.Shifts);
+        Assert.Equal(9650, final.ExpectedMinor);
+        Assert.Equal(0, final.Closing!.DifferenceMinor);
+        Assert.Equal(950, final.RefundedCashMinor);
+        Assert.Equal(450, final.RefundedCardMinor);
+        Assert.Equal(HttpStatusCode.Conflict, (await reader.Http.PostAsJsonAsync(path + "/returns", refund)).StatusCode);
+    }
+
     private static async Task Synchronized(HttpClient http)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30); SyncStatus? status = null;

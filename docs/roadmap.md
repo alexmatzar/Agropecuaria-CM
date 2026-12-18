@@ -12,7 +12,7 @@ Login y cambio de cuenta requieren internet; una sesión validada permite contin
 
 ## 3. Operación de caja completa
 
-La API registra compras, ajustes y [turnos de caja con pagos y arqueos](cash.md). Quedan pendientes el carrito WPF, entrada manual/lector sin asumir longitud única, integración de medios de pago externos, pantallas de caja, descuentos autorizados, cancelaciones/devoluciones mediante movimientos compensatorios, lotes/vencimientos, recibos persistidos e impresión reintentable independiente de la venta. Acordar impuestos y requisitos fiscales antes de implementar facturación.
+La API registra compras, ajustes y [turnos de caja con pagos y arqueos](cash.md), además de [descuentos, anulaciones y devoluciones](sale-adjustments.md). Quedan pendientes el carrito WPF, entrada manual/lector sin asumir longitud única, integración de medios de pago externos, pantallas de caja y gestión de permisos, lotes/vencimientos, recibos persistidos e impresión reintentable independiente de la venta. Acordar impuestos y requisitos fiscales antes de implementar facturación.
 
 ## 4. Nube real y sincronización bidireccional
 

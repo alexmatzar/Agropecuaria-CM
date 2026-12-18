@@ -19,6 +19,7 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - [Compras, reabastecimiento y ajustes](docs/database-sync.md#compras-y-ajustes) con autorización de administrador, costos y control de referencias duplicadas.
 - Alta de productos, precios por unidad, inventario exacto y ventas. Venta, pago, movimientos, resultado idempotente y outbox se confirman juntos.
 - [Caja por cajero](docs/cash.md) con fondo inicial, cobro mixto, vuelto, entradas, retiros, arqueos y cierre. Una caja abierta por sucursal. La tarjeta y la transferencia se registran tras confirmación externa.
+- [Descuentos, anulaciones y devoluciones](docs/sale-adjustments.md) con límites individuales por cajero, autorización administrativa, reembolso y control de reintegro al inventario.
 - Envío automático a Cloud.Api/PostgreSQL con credenciales revocables por dispositivo, recepción idempotente y proyecciones transaccionales de catálogo, ventas y movimientos.
 - Descarga por cursor hacia otra SQLite cifrada; reconstruye datos sin descontar dos veces ni crear eventos de regreso. Una instalación nueva se mantiene bloqueada hasta completar la descarga.
 - Una autoridad de inventario por sucursal. Réplicas de consulta y reemplazo explícito del equipo escritor por Admin.
@@ -107,7 +108,9 @@ VS Code incluye **Backend local (Mac)**, **Cloud.Api (PostgreSQL local + Firebas
 | POST | `/api/cash/open`, `/api/cash/count`, `/api/cash/close` | Apertura, arqueo y cierre |
 | POST | `/api/cash/movements` | Entrada o retiro de efectivo con motivo, solo Admin |
 | GET | `/api/cash/shifts`, `/api/cash/shifts/{id}/entries?afterRevision=0` | Turnos y diario por cajero |
-| POST | `/api/sales` | Venta con turno abierto y pago obligatorio |
+| POST | `/api/sales/quote`, `/api/sales` | Cotizar y cobrar con descuentos sujetos a permisos |
+| GET | `/api/admin/sales/{id}` | Recibo, ajustes y saldo reembolsable por medio de pago |
+| POST | `/api/admin/sales/{id}/returns/quote`, `/returns`, `/void` | Cotizar devolución, devolver o anular como administrador |
 | GET | `/api/sync/status` | Estado del envío de eventos |
 | GET | `/api/sales` | Últimos 100 recibos estructurados |
 | POST | `/api/admin/sync/enroll` | Registrar el dispositivo con aprobación online de Admin |
@@ -121,7 +124,7 @@ Durante una restauración no se muestran existencias parciales: productos, caja 
 
 ## Conversión de la base antigua
 
-El esquema SQLite nuevo está en versión 6, con 20 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
+El esquema SQLite nuevo está en versión 7, con 21 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
 
 El conversor exige una copia consolidada y una convención de stock confirmada. No se seleccionó una automáticamente ni se reemplazó la base original o la del cliente. `legacy-plan` genera un informe; `legacy-import` comprueba ese informe y publica una copia cifrada nueva con manifiesto y sobre de recuperación. Las ventas antiguas textuales se conservan como archivo, sin inventar líneas ni volver a descontar inventario.
 
@@ -164,7 +167,7 @@ Total Q90.00, vuelto Q10.00 y efectivo esperado Q140.00. Ver [conteo y cierre](d
 
 LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan Firebase real, despliegue administrado, TLS/ACL/identidad de servicio, instalador, invitaciones, observabilidad/retención, copias/PITR y ensayos de recuperación operativa.
 
-La sincronización actual cubre altas de catálogo, ventas, cobros, turnos, arqueos, compras, ajustes y archivo histórico convertido; no implementa aún edición remota de precios, devoluciones, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. La reactivación de backups con ventas no enviadas requiere un procedimiento de conciliación todavía pendiente.
+La sincronización actual cubre altas de catálogo, ventas, descuentos, cobros, anulaciones, devoluciones, turnos, arqueos, compras, ajustes y archivo histórico convertido. Quedan pendientes la edición remota de precios, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. La reactivación de backups con ventas no enviadas requiere un procedimiento de conciliación todavía pendiente.
 
 WPF compila desde Mac, pero todavía no incorpora login ni caja completa. Ejecución visual, DPAPI, instalación y hardware deben probarse en Windows. La referencia AddWindowsService no equivale a un servicio ya instalado ni genera un MSI.
 

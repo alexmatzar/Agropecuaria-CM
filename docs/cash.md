@@ -1,5 +1,7 @@
 # Caja por cajero en el backend
 
+Ver también [descuentos, anulaciones y devoluciones](sale-adjustments.md). Los ajustes se registran como nuevos movimientos. `salesMinor` conserva las ventas cobradas después de descuentos y antes de reembolsos. Para el neto del turno, restar `refundedCashMinor`, `refundedCardMinor` y `refundedTransferMinor`. Solo el primero reduce el efectivo esperado. El acumulado `discountMinor` muestra los descuentos concedidos al vender.
+
 El MVP tiene un cajón de efectivo por sucursal y un turno abierto a la vez. La sesión identifica a quien opera. El turno sobrevive a reinicios, cambios de cuenta y cortes de red. Cerrar sesión deja el turno abierto. Un relevo normal requiere contar, cerrar e iniciar un turno nuevo con el fondo físico recibido.
 
 Todos los importes están en **centavos enteros de GTQ**. El servicio calcula los precios y el vuelto. Conserva el movimiento original y la situación de la caja después de cada operación. No hay edición, borrado ni reapertura de un cierre.
@@ -73,4 +75,4 @@ El cliente recibe Q40 de vuelto. Entran Q60 netos al cajón y quedan Q110 espera
 - Un rechazo de permisos, saldos o folios detiene el envío ordenado y conserva los pendientes para conciliación. Revisar `GET /api/sync/status` y el diario. No borrar pendientes ni repetir la venta con otro identificador para forzar el envío. Los datos pendientes solo existen en el equipo hasta recibir acuse o respaldo.
 - Una restauración desde la nube reconstruye los turnos a partir de los movimientos confirmados. Revalida los importes y el rol histórico sin generar cobros nuevos. Conciliar el dinero físico antes de reanudar la operación tras reemplazar un equipo.
 - Actualizar primero Cloud.Api con la migración 005 y después la instalación local a SQLite v6. Antes de actualizar, respaldar y sincronizar cualquier instalación v5, especialmente si aún no se registró como escritora. Solo los escritores activos existentes durante la migración pueden enviar ventas antiguas `SaleCompleted` hasta la primera apertura. Las ventas históricas conservan turno y vuelto nulos. Las ventas nuevas usan `SalePaid`. Los clientes antiguos que omiten el pago requieren actualización.
-- La prueba de integración usa PostgreSQL y el emulador de Firebase. La puesta en producción, el procesamiento bancario, los descuentos y las devoluciones siguen pendientes.
+- La prueba de integración usa PostgreSQL y el emulador de Firebase. Para la versión actual aplicar también la migración 006 y actualizar a SQLite v7. Siguen pendientes la puesta en producción y el procesamiento bancario.

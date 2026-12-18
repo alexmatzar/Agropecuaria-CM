@@ -34,8 +34,10 @@ public sealed partial class SqlitePosStore
 
     private void RequireSession(SqliteConnection db, SqliteTransaction tx, OperatorIdentity actor)
     {
-        if (actor is not { MustChangePassword: false, SessionHash: not null }
-            || RequireOperator(db, tx, actor).MustChange || Scalar(db, tx, """
+        if (actor is not { MustChangePassword: false, SessionHash: not null }) throw new AccessDenied();
+        var row = RequireOperator(db, tx, actor);
+        if (row.MustChange || row.MaxDiscountBasisPoints != actor.MaxDiscountBasisPoints || row.Version != actor.Version ||
+            Scalar(db, tx, """
                 SELECT 1 FROM sessions WHERE token_hash=$hash AND operator_id=$actor
                 AND expires_at>$now AND idle_expires_at>$now
                 """, ("$hash", actor.SessionHash), ("$actor", actor.Id.ToString()), ("$now", Timestamp(Now))) == null)
@@ -96,8 +98,8 @@ public sealed partial class SqlitePosStore
             VALUES($shift,$revision,$op,$actor,$kind,$sale,$change,$card,$transfer,$json) ON CONFLICT DO NOTHING
             """, ("$shift", id), ("$revision", state.Revision), ("$op", entry.OperationId.ToString()),
             ("$actor", entry.OperatorId.ToString()), ("$kind", entry.Kind), ("$sale", (object?)entry.SaleId?.ToString() ?? DBNull.Value),
-            ("$change", (object?)entry.ChangeMinor ?? DBNull.Value), ("$card", (object?)entry.Payment?.CardReference ?? DBNull.Value),
-            ("$transfer", (object?)entry.Payment?.TransferReference ?? DBNull.Value), ("$json", JsonSerializer.Serialize(entry))) != 1)
+            ("$change", (object?)entry.ChangeMinor ?? DBNull.Value), ("$card", (object?)entry.Payment?.CardReference ?? (object?)entry.Refund?.Amounts.CardReference ?? DBNull.Value),
+            ("$transfer", (object?)entry.Payment?.TransferReference ?? (object?)entry.Refund?.Amounts.TransferReference ?? DBNull.Value), ("$json", JsonSerializer.Serialize(entry))) != 1)
             throw new OperationConflict("Movimiento o folio de pago ya registrado.");
     }
 

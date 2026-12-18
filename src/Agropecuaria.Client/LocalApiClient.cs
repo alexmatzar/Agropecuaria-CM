@@ -23,6 +23,27 @@ public sealed class LocalApiClient(HttpClient http, string accessToken)
     public Task<CashHistory> GetCashHistoryAsync(CancellationToken ct = default) => Get<CashHistory>("api/cash/shifts", ct);
     public Task<List<CashEntry>> GetCashEntriesAsync(Guid shiftId, long afterRevision = 0, CancellationToken ct = default) =>
         Get<List<CashEntry>>($"api/cash/shifts/{shiftId}/entries?afterRevision={afterRevision}", ct);
+    public Task<List<UserView>> GetUsersAsync(CancellationToken ct = default) =>
+        Get<List<UserView>>("api/admin/users", ct);
+    public async Task<UserView> SetCashierLimitAsync(UserView cashier, int basisPoints, CancellationToken ct = default)
+    {
+        if (cashier is not { Role: "Cashier", IsActive: true }) throw new ArgumentException("Se requiere un cajero activo.", nameof(cashier));
+        using var request = Request(HttpMethod.Patch, $"api/admin/users/{cashier.Id}");
+        request.Content = JsonContent.Create(new UpdateUserRequest(cashier.Role, cashier.IsActive, basisPoints, cashier.Version));
+        using var response = await http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<UserView>(ct) ?? throw new HttpRequestException("Respuesta vacía.");
+    }
+    public Task<SaleQuote> QuoteSaleAsync(QuoteSaleRequest request, CancellationToken ct = default) =>
+        Post<SaleQuote>("api/sales/quote", request, ct);
+    public Task<SaleDetails> GetSaleDetailsAsync(Guid saleId, CancellationToken ct = default) =>
+        Get<SaleDetails>($"api/admin/sales/{saleId}", ct);
+    public Task<ReturnQuote> QuoteReturnAsync(Guid saleId, List<ReturnItem> lines, CancellationToken ct = default) =>
+        Post<ReturnQuote>($"api/admin/sales/{saleId}/returns/quote", lines, ct);
+    public Task<SaleAdjustment> ReturnItemsAsync(Guid saleId, SaleAdjustmentRequest request, CancellationToken ct = default) =>
+        Post<SaleAdjustment>($"api/admin/sales/{saleId}/returns", request, ct);
+    public Task<SaleAdjustment> VoidSaleAsync(Guid saleId, SaleAdjustmentRequest request, CancellationToken ct = default) =>
+        Post<SaleAdjustment>($"api/admin/sales/{saleId}/void", request, ct);
     public Task<SaleResult> CompleteSaleAsync(CreateSaleRequest request, CancellationToken ct = default) => Post<SaleResult>("api/sales", request, ct);
 
     private async Task<T> Get<T>(string path, CancellationToken ct)

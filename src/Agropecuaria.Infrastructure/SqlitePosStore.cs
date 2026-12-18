@@ -27,7 +27,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         }
         using var transaction = connection.BeginTransaction();
         var version = Convert.ToInt32(Scalar(connection, transaction, "PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version > 6) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
+        if (version > 7) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
         if (version == 0)
         {
             Execute(connection, transaction, """
@@ -79,6 +79,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 4) InitializeReplication(connection, transaction);
         if (version < 5) InitializeInventory(connection, transaction);
         if (version < 6) InitializeCash(connection, transaction);
+        if (version < 7) InitializeAdjustments(connection, transaction);
         transaction.Commit();
     }
 
@@ -142,65 +143,86 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         return products;
     }
 
+    private static List<SaleLineSnapshot> PriceLines(SqliteConnection connection, SqliteTransaction transaction,
+        List<SaleLineInput> inputLines)
+    {
+        if (inputLines is not { Count: > 0 and <= 100 }) throw new RuleViolation("La venta requiere entre 1 y 100 líneas.");
+        var snapshots = new List<SaleLineSnapshot>();
+        for (int index = 0; index < inputLines.Count; index++)
+        {
+            var input = inputLines[index];
+            if (input is null) throw new RuleViolation("Línea inválida.");
+            RequireId(input.ProductId);
+            var unit = Parse<SaleUnit>(input.Unit);
+            string name; ProductDimension dimension; long price;
+            using (var command = Command(connection, transaction, """
+                SELECT p.name,p.dimension,v.unit_price_minor FROM products p JOIN prices v ON v.product_id=p.id
+                WHERE p.id=$id AND v.unit=$unit
+                """, ("$id", input.ProductId.ToString()), ("$unit", unit.ToString())))
+            using (var reader = command.ExecuteReader())
+            {
+                if (!reader.Read()) throw new RuleViolation("Producto o precio de venta no encontrado.");
+                name = reader.GetString(0); dimension = Parse<ProductDimension>(reader.GetString(1)); price = reader.GetInt64(2);
+            }
+            var quantityBase = Quantities.ToBase(dimension, unit, input.Quantity);
+            var lineTotal = Quantities.LineTotalMinor(price, input.Quantity);
+            snapshots.Add(new(input.ProductId, name, unit.ToString(), input.Quantity, quantityBase, price, lineTotal));
+        }
+        return snapshots;
+    }
+
+    public SaleQuote QuoteSale(QuoteSaleRequest request, OperatorIdentity actor)
+    {
+        using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
+        RequireCashRead(db, tx, actor);
+        var quote = SalePricing.Price(PriceLines(db, tx, request.Lines), request.Discount);
+        SalePricing.Authorize(quote, request.Discount, actor.Role, actor.MaxDiscountBasisPoints);
+        return quote;
+    }
+
     public SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity actor)
     {
         RequireId(request.OperationId);
-        if (request.Lines is not { Count: > 0 and <= 100 }) throw new RuleViolation("La venta requiere entre 1 y 100 líneas.");
         if (actor == null) throw new AccessDenied();
         RequireId(request.ShiftId);
         if (request.Payment == null) throw new RuleViolation("Falta el pago de la venta.");
-        return Transact(request.OperationId, CashLedger.Paid, request, (connection, transaction, now) =>
+        return Transact(request.OperationId, CashLedger.Paid, request, (db, tx, now) =>
         {
+            var snapshots = PriceLines(db, tx, request.Lines);
+            var quote = SalePricing.Price(snapshots, request.Discount);
+            SalePricing.Authorize(quote, request.Discount, actor.Role, actor.MaxDiscountBasisPoints);
             var saleId = Guid.NewGuid();
-            long total = 0;
-            var snapshots = new List<SaleLineSnapshot>();
-            Execute(connection, transaction, "INSERT INTO sales(id,total_minor,currency,recorded_at) VALUES($id,0,$currency,$time)",
-                ("$id", saleId.ToString()), ("$currency", identity.Currency), ("$time", now.ToString("O")));
-            for (int index = 0; index < request.Lines.Count; index++)
+            var entry = CashLedger.Pay(ActiveShift(db, tx), request.ShiftId, request.OperationId,
+                actor.Id, now, saleId, quote.TotalMinor, request.Payment, actor.Role, quote.DiscountMinor, actor.MaxDiscountBasisPoints);
+            var result = new SaleResult(saleId, quote.TotalMinor, identity.Currency, now, request.ShiftId, entry.ChangeMinor, quote.DiscountMinor);
+            Execute(db, tx, """
+                INSERT INTO sales(id,total_minor,currency,recorded_at,operator_id,source_operator_id)
+                VALUES($id,$total,$currency,$time,$actor,$actor)
+                """, ("$id", saleId.ToString()), ("$total", quote.TotalMinor), ("$currency", identity.Currency),
+                ("$time", Timestamp(now)), ("$actor", actor.Id.ToString()));
+            SaveDiscount(db, tx, result, request.Discount);
+            for (int index = 0; index < snapshots.Count; index++)
             {
-                var input = request.Lines[index];
-                if (input is null) throw new RuleViolation("Línea inválida.");
-                RequireId(input.ProductId);
-                var unit = Parse<SaleUnit>(input.Unit);
-                string name; ProductDimension dimension; long price;
-                using (var command = Command(connection, transaction, """
-                    SELECT p.name,p.dimension,v.unit_price_minor FROM products p JOIN prices v ON v.product_id=p.id
-                    WHERE p.id=$id AND v.unit=$unit
-                    """, ("$id", input.ProductId.ToString()), ("$unit", unit.ToString())))
-                using (var reader = command.ExecuteReader())
-                {
-                    if (!reader.Read()) throw new RuleViolation("Producto o precio de venta no encontrado.");
-                    name = reader.GetString(0); dimension = Parse<ProductDimension>(reader.GetString(1)); price = reader.GetInt64(2);
-                }
-                var quantityBase = Quantities.ToBase(dimension, unit, input.Quantity);
-                var lineTotal = Quantities.LineTotalMinor(price, input.Quantity);
-                total = checked(total + lineTotal);
-                // The predicate and the write share the same immediate transaction.
-                var rows = Execute(connection, transaction, "UPDATE products SET stock_base=stock_base-$quantity WHERE id=$id AND stock_base >= $quantity",
-                    ("$quantity", quantityBase), ("$id", input.ProductId.ToString()));
+                var line = snapshots[index];
+                var rows = Execute(db, tx, "UPDATE products SET stock_base=stock_base-$quantity WHERE id=$id AND stock_base >= $quantity",
+                    ("$quantity", line.QuantityBase), ("$id", line.ProductId.ToString()));
                 if (rows != 1) throw new RuleViolation("Existencias insuficientes.");
-                Execute(connection, transaction, """
+                Execute(db, tx, """
                     INSERT INTO sale_lines VALUES($sale,$line,$product,$name,$unit,$quantity,$base,$price,$total)
-                    """, ("$sale", saleId.ToString()), ("$line", index), ("$product", input.ProductId.ToString()),
-                    ("$name", name), ("$unit", unit.ToString()), ("$quantity", input.Quantity.ToString(CultureInfo.InvariantCulture)),
-                    ("$base", quantityBase), ("$price", price), ("$total", lineTotal));
-                Movement(connection, transaction, request.OperationId, input.ProductId, -quantityBase, "Sale", now);
-                snapshots.Add(new(input.ProductId, name, unit.ToString(), input.Quantity, quantityBase, price, lineTotal));
+                    """, ("$sale", saleId.ToString()), ("$line", index), ("$product", line.ProductId.ToString()),
+                    ("$name", line.Name), ("$unit", line.Unit), ("$quantity", line.Quantity.ToString(CultureInfo.InvariantCulture)),
+                    ("$base", line.QuantityBase), ("$price", line.UnitPriceMinor), ("$total", line.TotalMinor));
+                Movement(db, tx, request.OperationId, line.ProductId, -line.QuantityBase, "Sale", now);
             }
-            Execute(connection, transaction, "UPDATE sales SET total_minor=$total WHERE id=$id", ("$total", total), ("$id", saleId.ToString()));
-            Execute(connection, transaction, "UPDATE sales SET operator_id=$operator,source_operator_id=$operator WHERE id=$id", ("$operator", actor.Id.ToString()), ("$id", saleId.ToString()));
-            var entry = CashLedger.Pay(ActiveShift(connection, transaction), request.ShiftId, request.OperationId,
-                actor.Id, now, saleId, total, request.Payment, actor.Role);
-            SaveCash(connection, transaction, entry);
-            var result = new SaleResult(saleId, total, identity.Currency, now, request.ShiftId, entry.ChangeMinor);
-            return (result, (object)new SaleCompletedPayload(result, actor.Id, snapshots, entry));
+            SaveCash(db, tx, entry);
+            return (result, (object)new SaleCompletedPayload(result, actor.Id, snapshots, entry, request.Discount));
         }, actor);
     }
 
     private T Transact<T>(Guid operationId, string kind, object request,
         Func<SqliteConnection, SqliteTransaction, DateTimeOffset, (T Result, object Payload)> body, OperatorIdentity? actor)
     {
-        var cash = kind is CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved;
+        var cash = kind is SaleAdjustments.Returned or SaleAdjustments.Voided or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved;
         if (cash)
         {
             if (actor == null) throw new AccessDenied();

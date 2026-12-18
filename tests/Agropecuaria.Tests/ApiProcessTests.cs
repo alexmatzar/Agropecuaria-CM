@@ -139,6 +139,16 @@ public sealed class ApiProcessTests
                 new { OperationId = Guid.NewGuid(), Lines = new[] { new SaleLineInput(productId, "Piece", 1) } })).StatusCode);
             using var sale = await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)], shift.OperationId, new(100)));
             sale.EnsureSuccessStatusCode();
+            var saved = (await sale.Content.ReadFromJsonAsync<SaleResult>())!;
+            var adjustment = new SaleAdjustmentRequest(Guid.NewGuid(), shift.OperationId, 2, "Error al cobrar", new(100));
+            var path = $"api/admin/sales/{saved.SaleId}";
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync(path)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync(path + "/void", adjustment)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync(path + "/returns", adjustment)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/sales/quote",
+                new QuoteSaleRequest([new(productId, "Piece", 1)], new("Rebaja", new(1))))).StatusCode);
+            (await admin.PostAsJsonAsync(path + "/void", adjustment)).EnsureSuccessStatusCode();
+            Assert.True((await admin.GetFromJsonAsync<SaleDetails>(path))!.Voided);
             using var auditResponse = await admin.GetAsync("api/admin/audit"); auditResponse.EnsureSuccessStatusCode();
             var audit = (await auditResponse.Content.ReadFromJsonAsync<List<AuditView>>())!;
             Assert.Contains(audit, e => e.Action == "SalePaid" && e.ActorId == user.Id);

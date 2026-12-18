@@ -20,8 +20,9 @@ public sealed record CashMovement(string Direction, long AmountMinor, string Rea
 public sealed record CashShift(Guid ShiftId, Guid CashierId, DateTimeOffset OpenedAtUtc, long OpeningMinor,
     long Revision, long SalesCount, long SalesMinor, long NetCashMinor, long ChangeMinor,
     long CardMinor, long TransferMinor, long DepositsMinor, long WithdrawalsMinor, long ExpectedMinor,
-    DateTimeOffset? ClosedAtUtc = null, CashCount? Closing = null);
+    DateTimeOffset? ClosedAtUtc = null, CashCount? Closing = null, long DiscountMinor = 0,
+    long RefundedCashMinor = 0, long RefundedCardMinor = 0, long RefundedTransferMinor = 0);
 public sealed record CashEntry(Guid OperationId, string Kind, Guid OperatorId, string Role, DateTimeOffset RecordedAtUtc,
     CashShift Shift, CashCount? Count = null, CashMovement? Movement = null,
-    Guid? SaleId = null, PaymentInput? Payment = null, long? ChangeMinor = null);
+    Guid? SaleId = null, PaymentInput? Payment = null, long? ChangeMinor = null, RefundRecord? Refund = null, int? DiscountLimitBasisPoints = null);
 public sealed record CashHistory(bool Occupied, List<CashShift> Shifts);

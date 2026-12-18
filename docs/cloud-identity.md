@@ -12,7 +12,7 @@ Actualización 2026-11-01: [ADR 004](database-sync.md) incorpora PostgreSQL prob
 | Cloud.Api | Verificar identidad y consultar autorización vigente por negocio/sucursal | HTTP local de desarrollo, producción bloqueada |
 | CloudDirectory | Membresías, rol, activo, cambio obligatorio y versión | Probado con PostgreSQL 18.6 real y SQLite de desarrollo |
 | LocalApi / futuro servicio Windows | Sesión opaca local, casos de uso, persistencia y outbox | Implementado y probado en Mac |
-| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v6, probado |
+| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v7, probado |
 | WPF | Presentación mediante contratos REST | Base de consulta; login pendiente |
 | PostgreSQL / almacenamiento de objetos | Datos comerciales centrales / imágenes | Sync comercial probado localmente; imágenes y despliegue pendientes |
 
@@ -35,6 +35,8 @@ Login, cambio de cuenta, administración y cambio de contraseña requieren red. 
 No se implementó todavía bloqueo por inactividad humana ni detección resistente de manipulación del reloj. La seguridad local depende también del usuario estándar, permisos Windows y protección del sistema.
 
 ## Administración
+
+Cada administrador activo puede asignar [límites de descuento por cajero](sale-adjustments.md) con control de versión y auditoría central. La concesión de sesión incluye el límite de la sucursal y permite aplicarlo durante la operación sin conexión.
 
 Roles: Admin (operación y gestión), Cashier (consulta y venta) y Viewer (consulta). La autoridad vuelve a leer permisos administrativos; la caché local no basta para crear cuentas o subir roles.
 

@@ -8,9 +8,9 @@ public sealed record ProductView(Guid Id, string Name, string Dimension, string 
     long StockBase, List<PriceInput> Prices, ProductDetails? Details = null);
 public sealed record SaleLineInput(Guid ProductId, string Unit, decimal Quantity);
 [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateSaleRequest(Guid OperationId, List<SaleLineInput> Lines, Guid ShiftId, PaymentInput Payment);
+public sealed record CreateSaleRequest(Guid OperationId, List<SaleLineInput> Lines, Guid ShiftId, PaymentInput Payment, DiscountPlan? Discount = null);
 public sealed record SaleResult(Guid SaleId, long TotalMinor, string Currency, DateTimeOffset RecordedAtUtc,
-    Guid? ShiftId = null, long? ChangeMinor = null);
+    Guid? ShiftId = null, long? ChangeMinor = null, long DiscountMinor = 0);
 public sealed record SyncEnvelope(Guid EventId, Guid TenantId, Guid StoreId, Guid DeviceId,
     long Sequence, int SchemaVersion, string Kind, string Payload, DateTimeOffset CreatedAtUtc);
 public sealed record SyncAcknowledgement(Guid EventId);
@@ -19,10 +19,13 @@ public sealed record SyncStatus(string State, long PendingCount, DateTimeOffset?
 
 public sealed record LoginRequest(string Username, string Password);
 public sealed record LoginResult(string AccessToken, DateTimeOffset ExpiresAtUtc, UserView User);
-public sealed record UserView(Guid Id, string Username, string DisplayName, string Role, bool IsActive, bool MustChangePassword);
+public sealed record UserView(Guid Id, string Username, string DisplayName, string Role, bool IsActive, bool MustChangePassword,
+    int MaxDiscountBasisPoints = 0, long Version = 0);
 public sealed record CreateUserRequest(string Username, string DisplayName, string Role, string TemporaryPassword, Guid? OperationId = null);
 public sealed record CloudAuditView(long Sequence, string ActorUid, string Action, Guid? SubjectId, Guid? OperationId, DateTimeOffset AtUtc, string DetailsJson);
-public sealed record UpdateUserRequest(string Role, bool IsActive);
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpdateUserRequest(string Role, [property: System.Text.Json.Serialization.JsonRequired] bool IsActive,
+    int? MaxDiscountBasisPoints = null, long? ExpectedVersion = null);
 public sealed record ResetPasswordRequest(string TemporaryPassword);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record AuditView(long Sequence, Guid? ActorId, string Action, Guid? SubjectId, DateTimeOffset AtUtc);

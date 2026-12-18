@@ -8,7 +8,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v6 con 20 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v7 con 21 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
@@ -18,7 +18,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v6 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v7 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
@@ -26,7 +26,7 @@ Las migraciones v1 → v6 de la base nueva **no reconvierten stock**: ya estaba 
 |---|---|
 | Instalación y catálogo | installation, products, product_details, prices |
 | Operación transaccional | operations, sales, sale_lines, inventory_documents, inventory_movements, outbox |
-| Caja por cajero | cash_shifts, cash_entries |
+| Caja por cajero | cash_shifts, cash_entries, sale_adjustments |
 | Caché de identidad y auditoría | operators, sessions, cloud_sessions, security_audit |
 | Replicación | replication_state, replication_inbox |
 | Conservación de legado | legacy_records, legacy_blobs |
@@ -39,13 +39,14 @@ erDiagram
     sales ||--|{ sale_lines : contiene
     cash_shifts ||--|{ cash_entries : registra
     sales |o--o| cash_entries : cobro
+    sales ||--o{ sale_adjustments : ajustes
     products ||--o{ inventory_movements : movimientos
     operations ||--o| outbox : publica
     operators ||--o{ sessions : sesiones
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 20 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 21 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
 
@@ -79,6 +80,8 @@ Ejemplo para una compra de un quintal a Q400.00. Sustituir el identificador del 
 
 La [migración 005 de PostgreSQL](../src/Agropecuaria.Cloud.Infrastructure/Migrations/005_cash.sql) se aplica antes de actualizar el servicio local a SQLite v6. Los documentos anteriores se conservan con su formato original. Ver [permisos, conciliación, versión del contrato y despliegue](cash.md).
 
+SQLite v7 y la [migración 006](../src/Agropecuaria.Cloud.Infrastructure/Migrations/006_sale_adjustments.sql) incorporan el límite individual del cajero, los términos del descuento y los ajustes contra el recibo. `cloud_sale_adjustments` enlaza cada ajuste a la venta y al movimiento de caja autorizado. El servidor y las réplicas reconstruyen los importes con los precios históricos. Ver [contrato de descuentos y devoluciones](sale-adjustments.md).
+
 ## PostgreSQL y migraciones SQL
 
 Cloud.Api mantiene identidad y negocio en módulos del mismo proceso. PostgreSQL conserva:
@@ -107,7 +110,7 @@ Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepci
 6. La descarga entrega páginas ordenadas con cursor por sucursal. SQLite aplica datos, inbox y cursor juntos; un error revierte toda la página.
 7. Un evento propio ya existente se compara con el original y se confirma sin volver a descontar. Un evento descargado nunca genera outbox de regreso.
 
-Se admiten ProductRegistered, InventoryRecorded, CashOpened, SalePaid, CashCounted, CashMoved, CashClosed y LegacyRecordArchived. SaleCompleted se reserva para el historial anterior a caja. El precio, nombre, cantidad y total de las ventas se concilian contra el catálogo precedente. No se usan snapshots sumados ni “el último gana” para inventario.
+Se admiten ProductRegistered, InventoryRecorded, CashOpened, SalePaid, CashCounted, CashMoved, CashClosed, SaleVoided, SaleReturned y LegacyRecordArchived. SaleCompleted se reserva para el historial anterior a caja. El precio, nombre, cantidad y total de las ventas se concilian contra el catálogo precedente. No se usan snapshots sumados ni “el último gana” para inventario.
 
 Los eventos nuevos conservan el hash de la solicitud para recuperar su resultado idempotente. Eventos anteriores sin ese hash conservan su efecto e identificador, pero un reintento de comando restaurado requiere conciliación y responde conflicto, en vez de volver a vender.
 
@@ -214,6 +217,6 @@ En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), B
 
 Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, imágenes, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR ensayadas, reactivación segura de backups con pendientes y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
-No hay aún edición remota de catálogo, devoluciones, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
+No hay aún edición remota de catálogo, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 
 Referencias: [locks PostgreSQL](https://www.postgresql.org/docs/18/explicit-locking.html), [construcción local](https://www.postgresql.org/docs/18/install-make.html), [autenticación SCRAM](https://www.postgresql.org/docs/18/auth-password.html), [SQLite Backup API](https://www.sqlite.org/backup.html).

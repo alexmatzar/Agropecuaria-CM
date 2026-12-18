@@ -64,6 +64,13 @@ public sealed class FirebaseIntegrationTests
         await Login(cashier.Http, cashierEmail, newPassword);
         Assert.Equal(HttpStatusCode.OK, (await cashier.Http.GetAsync("api/products")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cashier.Http.GetAsync("api/admin/users")).StatusCode);
+        var before = (await owner.Http.GetFromJsonAsync<List<UserView>>("api/admin/users"))!.Single(u => u.Id == user.Id);
+        var limit = new UpdateUserRequest("Cashier", true, 500, before.Version);
+        Assert.Equal(HttpStatusCode.Forbidden, (await cashier.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", limit)).StatusCode);
+        (await owner.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", limit)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", limit)).StatusCode);
+        (await cashier.Http.PostAsync("api/auth/revalidate", null)).EnsureSuccessStatusCode();
+        Assert.Equal(500, (await cashier.Http.GetFromJsonAsync<UserView>("api/auth/me"))!.MaxDiscountBasisPoints);
         using var update = await owner.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Viewer", true)); update.EnsureSuccessStatusCode();
         (await cashier.Http.PostAsync("api/auth/revalidate", null)).EnsureSuccessStatusCode();
         Assert.Equal("Viewer", (await cashier.Http.GetFromJsonAsync<UserView>("api/auth/me"))!.Role);

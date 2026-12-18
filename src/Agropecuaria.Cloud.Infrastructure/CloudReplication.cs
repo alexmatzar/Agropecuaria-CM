@@ -113,6 +113,9 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
                 Sale(connection, transaction, envelope);
                 break;
             case CashLedger.Paid: Sale(connection, transaction, envelope); break;
+            case SaleAdjustments.Returned or SaleAdjustments.Voided:
+                ApplyCash(connection, transaction, envelope);
+                break;
             case CashLedger.Opened or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved:
                 ApplyCash(connection, transaction, envelope);
                 break;
@@ -199,9 +202,13 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         var scope = Scope(envelope.TenantId, envelope.StoreId);
         if (Scalar(connection, transaction, "SELECT id FROM cloud_sales WHERE tenant_id=@tenant AND store_id=@store AND id=@id", [.. scope, ("id", sale.SaleId)]) != null)
             throw new OperationConflict("Venta ya registrada.");
-        Execute(connection, transaction, "INSERT INTO cloud_sales VALUES(@tenant,@store,@id,@operation,@total,@currency,@time,@actor)",
+        Execute(connection, transaction, """
+            INSERT INTO cloud_sales(tenant_id,store_id,id,operation_id,total_minor,currency,recorded_at,operator_id,discount_minor,discount_json)
+            VALUES(@tenant,@store,@id,@operation,@total,@currency,@time,@actor,@discount,@terms)
+            """,
             [.. scope, ("id", sale.SaleId), ("operation", envelope.EventId), ("total", sale.TotalMinor), ("currency", sale.Currency),
-            ("time", sale.RecordedAtUtc.UtcDateTime), ("actor", payload.OperatorId)]);
+            ("time", sale.RecordedAtUtc.UtcDateTime), ("actor", payload.OperatorId), ("discount", sale.DiscountMinor),
+            ("terms", payload.Discount == null ? null : JsonSerializer.Serialize(payload.Discount))]);
         for (var index = 0; index < payload.Lines.Count; index++)
         {
             var line = payload.Lines[index];

@@ -47,7 +47,7 @@ public sealed class PostgresReplicationTests : IDisposable
     [Fact]
     public void MigrationsAreTransactionalRepeatableAndDetectAlteredHistory()
     {
-        directory.Initialize(); Assert.Equal(5, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        directory.Initialize(); Assert.Equal(6, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
         using (var connection = database.Open())
         using (var command = new NpgsqlCommand("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1", connection)) command.ExecuteNonQuery();
         Assert.Throws<InvalidOperationException>(directory.Initialize);
@@ -143,6 +143,49 @@ public sealed class PostgresReplicationTests : IDisposable
         Assert.Equal(4, database.Scalar<long>("SELECT count(*) FROM cloud_cash_entries"));
         Assert.Equal(1, database.Scalar<long>("SELECT count(*) FROM cloud_cash_shifts WHERE closed"));
         Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+    }
+
+    [Fact]
+    public void CentralPermissionsDiscountAndRefundAreCheckedBeforeChangingStockOrCursor()
+    {
+        var writer = Actor(Register());
+        var staff = directory.Add(owner, "cashier-id", "cashier@example.test", "Cashier", "Cashier");
+        directory.SetPasswordChange(owner, staff.Id, false);
+        staff = directory.GetById(owner.TenantId, owner.StoreId, staff.Id)!;
+        staff = directory.Update(owner, staff.Id, new("Cashier", true, 500, staff.Version));
+        var now = DateTimeOffset.UtcNow;
+        var login = source.BeginCloudSession(new(identity.TenantId, identity.StoreId, staff.Uid,
+            staff.View, staff.Version, now, now.AddHours(1)), "test");
+        var cashier = source.AuthenticateCloudSession(login.AccessToken)!;
+        var product = source.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Alimento", "Weight", "Quintal", 5, [new("Pound", 500)]));
+        var shift = source.OpenShift(new(Guid.NewGuid(), 5000), cashier);
+        var receipt = source.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Pound", 18)], shift.OperationId,
+            new(10000), new("Promoción", new(BasisPoints: 500))), cashier);
+        var admin = CashFixture.Login(source, identity, owner.Id, "Admin", owner.Uid, owner.Email);
+        var refund = source.AdjustSale(receipt.SaleId,
+            new(Guid.NewGuid(), shift.OperationId, 2, "Sobrante", new(475), [new(1, "Pound", 1, true)]), admin, false);
+        var events = source.ReadPending(10);
+        cloud.Accept(writer, events[0]); cloud.Accept(writer, events[1]);
+        staff = directory.Update(owner, staff.Id, new("Cashier", true, 499, staff.Version));
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[2]));
+        Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(500_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+        directory.Update(owner, staff.Id, new("Cashier", true, 500, staff.Version));
+        var payload = BusinessEvents.Payload<SaleCompletedPayload>(events[2]);
+        Assert.Throws<RuleViolation>(() => cloud.Accept(writer, events[2] with
+            { Payload = JsonSerializer.Serialize(payload with { Discount = null }) }));
+        cloud.Accept(writer, events[2]);
+        var forged = refund with { Cash = refund.Cash with { OperatorId = staff.Id } };
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[3] with { Payload = JsonSerializer.Serialize(forged) }));
+        var wrong = refund with { Lines = [refund.Lines[0] with { QuantityBase = 2000000 }] };
+        Assert.Throws<RuleViolation>(() => cloud.Accept(writer, events[3] with { Payload = JsonSerializer.Serialize(wrong) }));
+        Assert.Equal(3, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+        cloud.Accept(writer, events[3]); cloud.Accept(writer, events[3]);
+        Assert.Equal(483_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+        Assert.Equal(1, database.Scalar<long>("SELECT count(*) FROM cloud_sale_adjustments"));
+        Assert.Equal(450, database.Scalar<long>("SELECT discount_minor FROM cloud_sales"));
+        Assert.Equal(4, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
     }
 
     [Fact]

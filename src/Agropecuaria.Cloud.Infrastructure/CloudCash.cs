@@ -12,22 +12,30 @@ public sealed partial class CloudReplication
     {
         var scope = Scope(envelope.TenantId, envelope.StoreId);
         // Accept holds the store lock. Check current central authorization even for delayed offline events.
-        OperatorRole Permission(Guid id) => Scalar(db, tx, """
-            SELECT role FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
-            AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
-            """, [.. scope, ("actor", id.ToString())]) switch
+        (OperatorRole Role, int Limit) Permission(Guid id)
         {
-            "Admin" => OperatorRole.Admin,
-            "Cashier" => OperatorRole.Cashier,
-            _ => throw new OperationConflict("Se requiere conciliación de permisos de caja.")
-        };
+            using var command = Command(db, tx, """
+                SELECT role,max_discount_bps FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
+                AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
+                """, [.. scope, ("actor", id.ToString())]);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read()) throw new OperationConflict("El operador no está activo.");
+            return reader.GetString(0) switch
+            {
+                "Admin" => (OperatorRole.Admin, 0),
+                "Cashier" => (OperatorRole.Cashier, reader.GetInt32(1)),
+                _ => throw new OperationConflict("Se requiere conciliación de permisos de caja.")
+            };
+        }
         var json = Scalar(db, tx, """
             SELECT e.entry_json::text FROM cloud_cash_shifts s JOIN cloud_cash_entries e
             ON (e.tenant_id,e.store_id,e.shift_id,e.revision)=(s.tenant_id,s.store_id,s.id,s.revision)
             WHERE s.tenant_id=@tenant AND s.store_id=@store AND NOT s.closed
             """, scope);
         var active = json == null ? null : JsonSerializer.Deserialize<CashEntry>((string)json)!.Shift;
-        var entry = CashLedger.Validate(envelope, active, sale, Permission);
+        var adjustment = envelope.Kind is SaleAdjustments.Returned or SaleAdjustments.Voided
+            ? SaleAdjustments.Validate(envelope, active, id => Receipt(db, tx, envelope, id), id => Permission(id).Role) : null;
+        var entry = adjustment?.Cash ?? CashLedger.Validate(envelope, active, sale, Permission);
         var state = entry.Shift;
         if (entry.Kind == CashLedger.Opened)
         {
@@ -49,8 +57,10 @@ public sealed partial class CloudReplication
             ON CONFLICT DO NOTHING
             """, [.. scope, ("shift", state.ShiftId), ("revision", state.Revision), ("op", entry.OperationId),
                 ("actor", entry.OperatorId), ("kind", entry.Kind), ("sale", entry.SaleId), ("change", entry.ChangeMinor),
-                ("card", entry.Payment?.CardReference), ("transfer", entry.Payment?.TransferReference),
+                ("card", entry.Payment?.CardReference ?? entry.Refund?.Amounts.CardReference),
+                ("transfer", entry.Payment?.TransferReference ?? entry.Refund?.Amounts.TransferReference),
                 ("json", JsonSerializer.Serialize(entry))]) != 1)
             throw new OperationConflict("Movimiento o folio de pago ya registrado.");
+        if (adjustment != null) SaveAdjustment(db, tx, envelope, adjustment);
     }
 }

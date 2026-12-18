@@ -45,7 +45,7 @@ public sealed partial class SqlitePosStore
             """, ("$hash", TokenHash(token)), ("$now", Timestamp(Now))) as string;
         if (id == null) return null;
         var row = FindOperator(connection, transaction, "id", id);
-        return row is not { Active: true } ? null : new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange) { SessionHash = TokenHash(token) };
+        return row is not { Active: true } ? null : new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange, row.MaxDiscountBasisPoints, row.Version) { SessionHash = TokenHash(token) };
     }
     public CachedCloudSession? GetCloudSession(string token)
     {
@@ -88,6 +88,8 @@ public sealed partial class SqlitePosStore
     private void ValidateGrant(CloudGrant grant)
     {
         if (grant.TenantId != identity.TenantId || grant.StoreId != identity.StoreId || string.IsNullOrWhiteSpace(grant.FirebaseUid) ||
+            grant.User.MaxDiscountBasisPoints is < 0 or > 10000 ||
+            grant.User.Role != "Cashier" && grant.User.MaxDiscountBasisPoints != 0 ||
             grant.User.Id == Guid.Empty || !grant.User.IsActive || grant.MembershipVersion < 1 ||
             grant.OfflineUntilUtc <= Now || grant.ValidatedAtUtc > Now.AddMinutes(2) ||
             grant.ValidatedAtUtc < Now.AddMinutes(-2) || grant.OfflineUntilUtc > grant.ValidatedAtUtc.AddHours(24)) throw new CloudIdentityRejected();
@@ -100,10 +102,11 @@ public sealed partial class SqlitePosStore
         var current = Scalar(connection, transaction, "SELECT cloud_version FROM operators WHERE firebase_uid=$uid", ("$uid", grant.FirebaseUid));
         if (current is long version && version > grant.MembershipVersion) throw new CloudIdentityRejected();
         Execute(connection, transaction, """
-            INSERT INTO operators(id,username,display_name,role,password_hash,active,must_change,firebase_uid,cloud_version)
-            VALUES($id,$username,$name,$role,'',1,$change,$uid,$version)
-            ON CONFLICT(id) DO UPDATE SET username=$username,display_name=$name,role=$role,active=1,must_change=$change,cloud_version=$version
+            INSERT INTO operators(id,username,display_name,role,password_hash,active,must_change,firebase_uid,cloud_version,max_discount_bps)
+            VALUES($id,$username,$name,$role,'',1,$change,$uid,$version,$limit)
+            ON CONFLICT(id) DO UPDATE SET username=$username,display_name=$name,role=$role,active=1,must_change=$change,cloud_version=$version,max_discount_bps=$limit
             """, ("$id", grant.User.Id.ToString()), ("$username", grant.User.Username), ("$name", grant.User.DisplayName),
-            ("$role", grant.User.Role), ("$change", grant.User.MustChangePassword ? 1 : 0), ("$uid", grant.FirebaseUid), ("$version", grant.MembershipVersion));
+            ("$role", grant.User.Role), ("$change", grant.User.MustChangePassword ? 1 : 0), ("$uid", grant.FirebaseUid), ("$version", grant.MembershipVersion),
+            ("$limit", grant.User.MaxDiscountBasisPoints));
     }
 }

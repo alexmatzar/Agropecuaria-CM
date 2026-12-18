@@ -1,14 +1,15 @@
 using System.Data;
 using System.Data.Common;
+using Agropecuaria.Application;
 using Agropecuaria.Contracts;
 using Agropecuaria.Domain;
 
 namespace Agropecuaria.Cloud.Infrastructure;
 
 public sealed record Membership(Guid TenantId, Guid StoreId, Guid Id, string Uid, string Email,
-    string DisplayName, string Role, bool Active, bool MustChange, long Version)
+    string DisplayName, string Role, bool Active, bool MustChange, long Version, int MaxDiscountBasisPoints = 0)
 {
-    public UserView View => new(Id, Email, DisplayName, Role, Active, MustChange);
+    public UserView View => new(Id, Email, DisplayName, Role, Active, MustChange, MaxDiscountBasisPoints, Version);
 }
 
 // PostgreSQL in deployment; SQLite is a distinct, explicit Development-only adapter.
@@ -42,6 +43,12 @@ public sealed partial class CloudDirectory(Func<DbConnection> open, bool postgre
                 FOREIGN KEY(tenant_id,store_id) REFERENCES cloud_stores(tenant_id,store_id));
             """;
         command.ExecuteNonQuery();
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('cloud_memberships') WHERE name='max_discount_bps'";
+        if (Convert.ToInt64(command.ExecuteScalar()) == 0)
+        {
+            command.CommandText = "ALTER TABLE cloud_memberships ADD COLUMN max_discount_bps INTEGER NOT NULL DEFAULT 0 CHECK(max_discount_bps BETWEEN 0 AND 10000)";
+            command.ExecuteNonQuery();
+        }
     }
     public Membership? Get(Guid tenant, Guid store, string uid)
     {
@@ -111,6 +118,7 @@ public sealed partial class CloudDirectory(Func<DbConnection> open, bool postgre
         using var connection = open(); using var transaction = connection.BeginTransaction(postgres ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable);
         LockStore(connection, transaction, actor.TenantId, actor.StoreId); RequireAdmin(connection, transaction, actor);
         var target = ReadTarget(connection, transaction, actor, id);
+        var limit = SalePricing.UpdatedLimit(target.View, update);
         if (target.Role == "Admin" && target.Active && (!update.IsActive || update.Role != "Admin"))
         {
             var admins = Convert.ToInt64(Scalar(connection, transaction,
@@ -119,12 +127,13 @@ public sealed partial class CloudDirectory(Func<DbConnection> open, bool postgre
             if (admins <= 1) throw new OperationConflict("No se puede desactivar o degradar al último administrador.");
         }
         Execute(connection, transaction, """
-            UPDATE cloud_memberships SET role=@role,active=@active,version=version+1
+            UPDATE cloud_memberships SET role=@role,active=@active,max_discount_bps=@limit,version=version+1
             WHERE tenant_id=@tenant AND store_id=@store AND operator_id=@id
-            """, ("role", update.Role), ("active", update.IsActive ? 1 : 0), ("tenant", actor.TenantId.ToString()), ("store", actor.StoreId.ToString()), ("id", id.ToString()));
+            """, ("role", update.Role), ("active", update.IsActive ? 1 : 0), ("limit", limit), ("tenant", actor.TenantId.ToString()), ("store", actor.StoreId.ToString()), ("id", id.ToString()));
         AccountAudit(connection, transaction, new(actor.TenantId, actor.StoreId, actor.Id, actor.Uid), "UserRoleOrStatusChanged", target.Id, null,
-            new { OldRole = target.Role, NewRole = update.Role, WasActive = target.Active, IsActive = update.IsActive });
-        transaction.Commit(); return target with { Role = update.Role, Active = update.IsActive, Version = target.Version + 1 };
+            new { OldRole = target.Role, NewRole = update.Role, WasActive = target.Active, IsActive = update.IsActive,
+                OldMaxDiscountBasisPoints = target.MaxDiscountBasisPoints, MaxDiscountBasisPoints = limit });
+        transaction.Commit(); return target with { Role = update.Role, Active = update.IsActive, MaxDiscountBasisPoints = limit, Version = target.Version + 1 };
     }
     public void SetPasswordChange(Membership actor, Guid targetId, bool required)
     {
@@ -157,9 +166,9 @@ public sealed partial class CloudDirectory(Func<DbConnection> open, bool postgre
         using var reader = command.ExecuteReader(); if (!reader.Read()) throw new AccessDenied(); return Read(reader);
     }
     private static Membership Read(DbDataReader reader) => new(Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)), Guid.Parse(reader.GetString(2)),
-        reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt32(7) == 1, reader.GetInt32(8) == 1, reader.GetInt64(9));
+        reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt32(7) == 1, reader.GetInt32(8) == 1, reader.GetInt64(9), reader.GetInt32(10));
     private static void Insert(DbConnection connection, DbTransaction transaction, Membership member) => Execute(connection, transaction,
-        "INSERT INTO cloud_memberships VALUES(@tenant,@store,@id,@uid,@email,@name,@role,@active,@change,@version)",
+        "INSERT INTO cloud_memberships(tenant_id,store_id,operator_id,uid,email,display_name,role,active,must_change,version) VALUES(@tenant,@store,@id,@uid,@email,@name,@role,@active,@change,@version)",
         ("tenant", member.TenantId.ToString()), ("store", member.StoreId.ToString()), ("id", member.Id.ToString()), ("uid", member.Uid), ("email", member.Email),
         ("name", member.DisplayName), ("role", member.Role), ("active", member.Active ? 1 : 0), ("change", member.MustChange ? 1 : 0), ("version", member.Version));
     private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string sql, params (string Name, object Value)[] values)

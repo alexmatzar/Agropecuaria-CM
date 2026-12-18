@@ -3,7 +3,8 @@ using Agropecuaria.Domain;
 
 namespace Agropecuaria.Application;
 
-public sealed record OperatorIdentity(Guid Id, string Username, string DisplayName, OperatorRole Role, bool MustChangePassword)
+public sealed record OperatorIdentity(Guid Id, string Username, string DisplayName, OperatorRole Role, bool MustChangePassword,
+    int MaxDiscountBasisPoints = 0, long Version = 0)
 {
     // Only used to recheck the authenticated session under the local write lock.
     [System.Text.Json.Serialization.JsonIgnore]

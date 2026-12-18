@@ -18,7 +18,7 @@ public static class CashLedger
             request.OpeningMinor, 1, 0, 0, 0, 0, 0, 0, 0, 0, request.OpeningMinor));
     }
 
-    private static CashShift Next(CashShift? active, Guid shiftId, long? revision = null)
+    internal static CashShift Next(CashShift? active, Guid shiftId, long? revision = null)
     {
         if (active == null || active.ClosedAtUtc != null || active.ShiftId != shiftId)
             throw new OperationConflict("El turno indicado no está abierto.");
@@ -28,7 +28,7 @@ public static class CashLedger
     }
 
     public static CashEntry Pay(CashShift? active, Guid shiftId, Guid operation, Guid actor, DateTimeOffset now,
-        Guid saleId, long total, PaymentInput payment, OperatorRole role)
+        Guid saleId, long total, PaymentInput payment, OperatorRole role, long discount, int limit)
     {
         var shift = Next(active, shiftId);
         if (actor != shift.CashierId) throw new AccessDenied();
@@ -45,15 +45,17 @@ public static class CashLedger
             shift = shift with
             {
                 SalesCount = shift.SalesCount + 1, SalesMinor = shift.SalesMinor + total,
+                DiscountMinor = shift.DiscountMinor + discount,
                 NetCashMinor = shift.NetCashMinor + net, ChangeMinor = shift.ChangeMinor + change,
                 CardMinor = shift.CardMinor + payment.CardMinor, TransferMinor = shift.TransferMinor + payment.TransferMinor,
                 ExpectedMinor = shift.ExpectedMinor + net
             };
-            return new(operation, Paid, actor, role.ToString(), now, shift, SaleId: saleId, Payment: payment, ChangeMinor: change);
+            return new(operation, Paid, actor, role.ToString(), now, shift, SaleId: saleId, Payment: payment, ChangeMinor: change,
+                DiscountLimitBasisPoints: discount > 0 && role == OperatorRole.Cashier ? limit : null);
         }
     }
 
-    private static void Reference(long amount, string? reference)
+    internal static void Reference(long amount, string? reference)
     {
         if (amount == 0 && reference == null) return;
         if (amount == 0 || reference is not { Length: >= 4 and <= 12 } ||
@@ -95,7 +97,7 @@ public static class CashLedger
         return new(request.OperationId, Moved, actor, role.ToString(), now, shift, Movement: new(request.Direction, request.AmountMinor, request.Reason));
     }
 
-    private static void Reason(string? reason, bool required)
+    internal static void Reason(string? reason, bool required)
     {
         if (!required && reason == null) return;
         if (reason == null || reason.Length > 200 || reason.Trim().Length < 4 || reason.Any(char.IsControl))
@@ -103,7 +105,7 @@ public static class CashLedger
     }
 
     public static CashEntry Validate(SyncEnvelope envelope, CashShift? active, SaleCompletedPayload? sale,
-        Func<Guid, OperatorRole>? currentRole)
+        Func<Guid, (OperatorRole Role, int Limit)>? currentRole)
     {
         var entry = sale == null ? BusinessEvents.Payload<CashEntry>(envelope) : sale.Cash;
         if (entry?.Shift == null || entry.OperatorId == Guid.Empty || entry.Shift.Revision < 1)
@@ -115,10 +117,14 @@ public static class CashLedger
             "Cashier" => OperatorRole.Cashier,
             _ => throw new RuleViolation("Rol de caja inválido.")
         };
+        var pricing = sale?.Discount == null ? null : SalePricing.Price(sale.Lines, sale.Discount);
         // Only the cloud checks live membership. Restore verifies the authorized historical role.
         if (currentRole != null)
         {
-            var permission = currentRole(actor);
+            var (permission, limit) = currentRole(actor);
+            if (pricing != null && role != permission) throw new OperationConflict("El rol que autorizó el descuento cambió.");
+            try { if (pricing != null) SalePricing.Authorize(pricing, sale!.Discount, permission, limit); }
+            catch (AccessDenied) { throw new OperationConflict("Se requiere conciliación del permiso de descuento."); }
             if (permission is not (OperatorRole.Admin or OperatorRole.Cashier) ||
                 (envelope.Kind == Moved || envelope.Kind == Closed && active?.CashierId != actor) && permission != OperatorRole.Admin)
                 throw new OperationConflict("Se requiere conciliación de permisos de caja.");
@@ -130,11 +136,12 @@ public static class CashLedger
         CashEntry computed;
         try
         {
+            if (pricing != null) SalePricing.Authorize(pricing, sale!.Discount, role, entry.DiscountLimitBasisPoints ?? 0);
             computed = envelope.Kind switch
             {
                 Opened => Open(active, new(id, entry.Shift.OpeningMinor), actor, now, role),
                 Paid when sale != null && sale.OperatorId == actor && sale.Sale.ShiftId == shift && entry.Payment != null =>
-                    Pay(active, shift, id, actor, now, sale.Sale.SaleId, sale.Sale.TotalMinor, entry.Payment, role),
+                    Pay(active, shift, id, actor, now, sale.Sale.SaleId, sale.Sale.TotalMinor, entry.Payment, role, sale.Sale.DiscountMinor, entry.DiscountLimitBasisPoints ?? 0),
                 Counted or Closed when entry.Count is { } count =>
                     Count(active, new(id, shift, previous, count.CountedMinor, count.Reason), actor, now, envelope.Kind == Closed, role),
                 Moved when entry.Movement is { } move =>

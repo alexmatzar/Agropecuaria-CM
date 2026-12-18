@@ -166,7 +166,7 @@ app.MapPost("/api/auth/login", async (LoginRequest request, IOperatorAccounts ac
 app.MapGet("/api/auth/me", (HttpContext context) =>
 {
     var actor = Actor(context);
-    return Results.Ok(new UserView(actor.Id, actor.Username, actor.DisplayName, actor.Role.ToString(), true, actor.MustChangePassword));
+    return Results.Ok(new UserView(actor.Id, actor.Username, actor.DisplayName, actor.Role.ToString(), true, actor.MustChangePassword, actor.MaxDiscountBasisPoints, actor.Version));
 }).RequireAuthorization();
 app.MapPost("/api/auth/logout", (HttpContext context, IOperatorAccounts accounts) =>
 { accounts.Logout(context.Request.Headers.Authorization.ToString()[7..]); return Results.NoContent(); }).RequireAuthorization();
@@ -225,6 +225,16 @@ cash.MapPost("/movements", (CashMovementRequest request, HttpContext context, IP
 cash.MapGet("/shifts", (HttpContext context, IPosStore pos) => Results.Ok(pos.CashHistory(Actor(context))));
 cash.MapGet("/shifts/{id:guid}/entries", (Guid id, long? afterRevision, HttpContext context, IPosStore pos) =>
     Results.Ok(pos.CashEntries(id, afterRevision ?? 0, Actor(context))));
+app.MapPost("/api/sales/quote", (QuoteSaleRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.QuoteSale(request, Actor(context)))).RequireAuthorization("Sell");
+admin.MapGet("/sales/{id:guid}", (Guid id, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.SaleDetails(id, Actor(context))));
+admin.MapPost("/sales/{id:guid}/returns/quote", (Guid id, List<ReturnItem> lines, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.QuoteReturn(id, lines, Actor(context))));
+admin.MapPost("/sales/{id:guid}/returns", (Guid id, SaleAdjustmentRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.AdjustSale(id, request, Actor(context), false)));
+admin.MapPost("/sales/{id:guid}/void", (Guid id, SaleAdjustmentRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.AdjustSale(id, request, Actor(context), true)));
 app.MapPost("/api/sales", (CreateSaleRequest request, HttpContext context, IPosStore pos) => Results.Ok(pos.CompleteSale(request, Actor(context)))).RequireAuthorization("Sell");
 app.MapGet("/api/sales", (HttpContext context) =>
     Results.Ok(store.ListSales(viewer: Actor(context)))).RequireAuthorization("Ready");
