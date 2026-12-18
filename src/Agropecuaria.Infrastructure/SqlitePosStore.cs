@@ -27,7 +27,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         }
         using var transaction = connection.BeginTransaction();
         var version = Convert.ToInt32(Scalar(connection, transaction, "PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version > 5) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
+        if (version > 6) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
         if (version == 0)
         {
             Execute(connection, transaction, """
@@ -78,6 +78,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 3) InitializeCloudSecurity(connection, transaction);
         if (version < 4) InitializeReplication(connection, transaction);
         if (version < 5) InitializeInventory(connection, transaction);
+        if (version < 6) InitializeCash(connection, transaction);
         transaction.Commit();
     }
 
@@ -141,15 +142,18 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         return products;
     }
 
-    public SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity? actor = null)
+    public SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity actor)
     {
         RequireId(request.OperationId);
         if (request.Lines is not { Count: > 0 and <= 100 }) throw new RuleViolation("La venta requiere entre 1 y 100 líneas.");
-        return Transact(request.OperationId, "SaleCompleted", request, (connection, transaction, now) =>
+        if (actor == null) throw new AccessDenied();
+        RequireId(request.ShiftId);
+        if (request.Payment == null) throw new RuleViolation("Falta el pago de la venta.");
+        return Transact(request.OperationId, CashLedger.Paid, request, (connection, transaction, now) =>
         {
             var saleId = Guid.NewGuid();
             long total = 0;
-            var snapshots = new List<object>();
+            var snapshots = new List<SaleLineSnapshot>();
             Execute(connection, transaction, "INSERT INTO sales(id,total_minor,currency,recorded_at) VALUES($id,0,$currency,$time)",
                 ("$id", saleId.ToString()), ("$currency", identity.Currency), ("$time", now.ToString("O")));
             for (int index = 0; index < request.Lines.Count; index++)
@@ -181,31 +185,34 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
                     ("$name", name), ("$unit", unit.ToString()), ("$quantity", input.Quantity.ToString(CultureInfo.InvariantCulture)),
                     ("$base", quantityBase), ("$price", price), ("$total", lineTotal));
                 Movement(connection, transaction, request.OperationId, input.ProductId, -quantityBase, "Sale", now);
-                snapshots.Add(new { input.ProductId, Name = name, Unit = unit.ToString(), input.Quantity,
-                    QuantityBase = quantityBase, UnitPriceMinor = price, TotalMinor = lineTotal });
+                snapshots.Add(new(input.ProductId, name, unit.ToString(), input.Quantity, quantityBase, price, lineTotal));
             }
             Execute(connection, transaction, "UPDATE sales SET total_minor=$total WHERE id=$id", ("$total", total), ("$id", saleId.ToString()));
-            if (actor != null)
-                Execute(connection, transaction, "UPDATE sales SET operator_id=$operator,source_operator_id=$operator WHERE id=$id", ("$operator", actor.Id.ToString()), ("$id", saleId.ToString()));
-            var result = new SaleResult(saleId, total, identity.Currency, now);
-            return (result, (object)new { Sale = result, OperatorId = actor?.Id, Lines = snapshots });
+            Execute(connection, transaction, "UPDATE sales SET operator_id=$operator,source_operator_id=$operator WHERE id=$id", ("$operator", actor.Id.ToString()), ("$id", saleId.ToString()));
+            var entry = CashLedger.Pay(ActiveShift(connection, transaction), request.ShiftId, request.OperationId,
+                actor.Id, now, saleId, total, request.Payment, actor.Role);
+            SaveCash(connection, transaction, entry);
+            var result = new SaleResult(saleId, total, identity.Currency, now, request.ShiftId, entry.ChangeMinor);
+            return (result, (object)new SaleCompletedPayload(result, actor.Id, snapshots, entry));
         }, actor);
     }
 
     private T Transact<T>(Guid operationId, string kind, object request,
         Func<SqliteConnection, SqliteTransaction, DateTimeOffset, (T Result, object Payload)> body, OperatorIdentity? actor)
     {
+        var cash = kind is CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved;
+        if (cash)
+        {
+            if (actor == null) throw new AccessDenied();
+            request = new { ActorId = actor.Id, actor.Role, Request = request };
+        }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request,
             new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }))));
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
         RequireWritable(connection, transaction);
-        if (actor != null)
-        {
-            var user = RequireOperator(connection, transaction, actor);
-            if (user.MustChange || (kind is "ProductRegistered" or "LegacyRecordArchived" or Inventory.Event && user.Role != OperatorRole.Admin) ||
-                (kind == "SaleCompleted" && user.Role is not (OperatorRole.Admin or OperatorRole.Cashier))) throw new AccessDenied();
-        }
+        if (cash) RequireCashSession(connection, transaction, actor!);
+        else if (actor != null) RequireAdmin(connection, transaction, actor);
         using (var command = Command(connection, transaction, "SELECT kind,request_hash,result_json FROM operations WHERE id=$id", ("$id", operationId.ToString())))
         using (var reader = command.ExecuteReader())
         {
@@ -216,7 +223,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
                 return JsonSerializer.Deserialize<T>(reader.GetString(2))!;
             }
         }
-        var now = DateTimeOffset.UtcNow;
+        var now = Now;
         var (result, payload) = body(connection, transaction, now);
         if (actor != null) AuditWrite(connection, transaction, actor.Id, kind, operationId, now);
         Execute(connection, transaction, "INSERT INTO operations VALUES($id,$kind,$hash,$result)",

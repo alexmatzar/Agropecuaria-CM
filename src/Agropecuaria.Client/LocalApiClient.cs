@@ -12,6 +12,17 @@ public sealed class LocalApiClient(HttpClient http, string accessToken)
         Post<InventoryDocument>("api/admin/inventory", request, ct);
     public Task<List<InventoryDocument>> GetInventoryHistoryAsync(CancellationToken ct = default) =>
         Get<List<InventoryDocument>>("api/admin/inventory", ct);
+    public Task<CashEntry> OpenShiftAsync(OpenShiftRequest request, CancellationToken ct = default) =>
+        Post<CashEntry>("api/cash/open", request, ct);
+    public Task<CashEntry> CountCashAsync(CashCountRequest request, CancellationToken ct = default) =>
+        Post<CashEntry>("api/cash/count", request, ct);
+    public Task<CashEntry> CloseShiftAsync(CashCountRequest request, CancellationToken ct = default) =>
+        Post<CashEntry>("api/cash/close", request, ct);
+    public Task<CashEntry> MoveCashAsync(CashMovementRequest request, CancellationToken ct = default) =>
+        Post<CashEntry>("api/cash/movements", request, ct);
+    public Task<CashHistory> GetCashHistoryAsync(CancellationToken ct = default) => Get<CashHistory>("api/cash/shifts", ct);
+    public Task<List<CashEntry>> GetCashEntriesAsync(Guid shiftId, long afterRevision = 0, CancellationToken ct = default) =>
+        Get<List<CashEntry>>($"api/cash/shifts/{shiftId}/entries?afterRevision={afterRevision}", ct);
     public Task<SaleResult> CompleteSaleAsync(CreateSaleRequest request, CancellationToken ct = default) => Post<SaleResult>("api/sales", request, ct);
 
     private async Task<T> Get<T>(string path, CancellationToken ct)

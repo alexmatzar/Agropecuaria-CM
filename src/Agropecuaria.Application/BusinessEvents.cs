@@ -15,7 +15,8 @@ public static class BusinessEvents
         if (envelope.EventId == Guid.Empty || envelope.TenantId == Guid.Empty || envelope.StoreId == Guid.Empty ||
             envelope.DeviceId == Guid.Empty || envelope.Sequence <= 0 || envelope.SchemaVersion != 1 ||
             string.IsNullOrWhiteSpace(envelope.Payload) || Encoding.UTF8.GetByteCount(envelope.Payload) > 262_144 ||
-            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"))
+            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"
+                or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved))
             throw new RuleViolation("Evento de negocio inválido o versión no admitida.");
     }
     public static T Payload<T>(SyncEnvelope envelope)
@@ -55,6 +56,8 @@ public static class BusinessEvents
         if (sale.Sale == null || sale.Sale.SaleId == Guid.Empty || sale.Sale.Currency != "GTQ" || sale.Sale.TotalMinor < 0 ||
             sale.Sale.RecordedAtUtc != envelope.CreatedAtUtc || sale.Lines is not { Count: > 0 and <= 100 })
             throw new RuleViolation("Venta replicada inválida.");
+        if (envelope.Kind == "SaleCompleted" && (sale.Cash != null || sale.Sale.ShiftId != null || sale.Sale.ChangeMinor != null))
+            throw new RuleViolation("La venta histórica no admite datos de caja.");
         long total = 0;
         foreach (var line in sale.Lines)
         {

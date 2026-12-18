@@ -49,25 +49,38 @@ public sealed class InventoryTests : IDisposable
         Assert.Single(reopened.Audit(actor), x => x.Action == Inventory.Event);
         Assert.Equal(537_500_000, reopened.ListProducts().Single(x => x.Id == feed).StockBase);
         Assert.Equal(6, reopened.ListProducts().Single(x => x.Id == tools).StockBase);
-        Assert.Equal(9000, reopened.CompleteSale(new(Guid.NewGuid(), [new(feed, "Pound", 18)]), actor).TotalMinor);
+        var shift = reopened.OpenShift(new(Guid.NewGuid(), 0), actor);
+        Assert.Equal(9000, reopened.CompleteSale(new(Guid.NewGuid(), [new(feed, "Pound", 18)], shift.OperationId, new(9000)), actor).TotalMinor);
         Assert.Throws<OperationConflict>(() => reopened.RecordInventory(purchase with { Reference = "F-43" }, actor));
         Assert.Throws<OperationConflict>(() => reopened.RecordInventory(purchase with
             { OperationId = Guid.NewGuid(), Supplier = " proveedor á ", Reference = "f-42" }, actor));
-        Assert.Equal(4, reopened.PendingCount());
+        Assert.Equal(5, reopened.PendingCount());
     }
 
     [Fact]
     public void VersionFourUpgradePreservesExistingSalesAndUnsentEvents()
     {
-        var sale = store.CompleteSale(new(Guid.NewGuid(), [new(feed, "Pound", 18)]), actor);
-        var pending = store.ReadPending(10);
+        var sale = new SaleResult(Guid.NewGuid(), 9000, "GTQ", DateTimeOffset.UtcNow);
+        var payload = new SaleCompletedPayload(sale, actor.Id, [new(feed, "Alimento", "Pound", 18, 18000000, 500, 9000)]);
         using (var db = SqliteDatabase.Open(Path.Combine(folder, "local.db"), key))
         using (var cmd = db.CreateCommand())
         {
-            cmd.CommandText = "DROP TABLE inventory_documents; PRAGMA user_version=4;";
+            cmd.CommandText = """
+                DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; PRAGMA user_version=4;
+                INSERT INTO sales(id,total_minor,currency,recorded_at) VALUES($sale,9000,'GTQ',$time);
+                UPDATE products SET stock_base=482000000 WHERE id=$feed;
+                INSERT INTO outbox(event_id,kind,payload,created_at) VALUES($op,'SaleCompleted',$payload,$time);
+                """;
+            cmd.Parameters.AddWithValue("$sale", sale.SaleId.ToString());
+            cmd.Parameters.AddWithValue("$time", sale.RecordedAtUtc.ToString("O"));
+            cmd.Parameters.AddWithValue("$feed", feed.ToString());
+            cmd.Parameters.AddWithValue("$op", Guid.NewGuid().ToString());
+            cmd.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(payload));
             cmd.ExecuteNonQuery();
         }
+        var pending = store.ReadPending(10);
         var upgraded = Open();
+        Assert.Empty(upgraded.CashHistory(actor).Shifts);
         Assert.Equal(sale, Assert.Single(upgraded.ListSales()));
         Assert.Equal(pending.ToArray(), upgraded.ReadPending(10).ToArray());
         var receipt = upgraded.RecordInventory(Purchase(), actor);

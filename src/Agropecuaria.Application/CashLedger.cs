@@ -1,0 +1,150 @@
+using Agropecuaria.Contracts;
+using Agropecuaria.Domain;
+
+namespace Agropecuaria.Application;
+
+// One drawer per store. Every transition is recomputed locally, at ingestion and on restore.
+public static class CashLedger
+{
+    public const string Opened = "CashOpened", Paid = "SalePaid", Counted = "CashCounted",
+        Closed = "CashClosed", Moved = "CashMoved";
+
+    public static CashEntry Open(CashShift? active, OpenShiftRequest request, Guid actor, DateTimeOffset now, OperatorRole role)
+    {
+        if (active != null) throw new OperationConflict("Ya existe un turno abierto.");
+        if (request.OpeningMinor < 0 || actor == Guid.Empty || request.OperationId == Guid.Empty)
+            throw new RuleViolation("Apertura de caja inválida.");
+        return new(request.OperationId, Opened, actor, role.ToString(), now, new(request.OperationId, actor, now,
+            request.OpeningMinor, 1, 0, 0, 0, 0, 0, 0, 0, 0, request.OpeningMinor));
+    }
+
+    private static CashShift Next(CashShift? active, Guid shiftId, long? revision = null)
+    {
+        if (active == null || active.ClosedAtUtc != null || active.ShiftId != shiftId)
+            throw new OperationConflict("El turno indicado no está abierto.");
+        if (revision != null && revision != active.Revision)
+            throw new OperationConflict("La caja cambió. Revise sus movimientos y repita el conteo.");
+        return active with { Revision = checked(active.Revision + 1) };
+    }
+
+    public static CashEntry Pay(CashShift? active, Guid shiftId, Guid operation, Guid actor, DateTimeOffset now,
+        Guid saleId, long total, PaymentInput payment, OperatorRole role)
+    {
+        var shift = Next(active, shiftId);
+        if (actor != shift.CashierId) throw new AccessDenied();
+        if (total <= 0 || payment == null || payment.CashTenderedMinor < 0 || payment.CardMinor < 0 || payment.TransferMinor < 0)
+            throw new RuleViolation("Importes de cobro inválidos.");
+        Reference(payment.CardMinor, payment.CardReference);
+        Reference(payment.TransferMinor, payment.TransferReference);
+        checked
+        {
+            var net = total - (payment.CardMinor + payment.TransferMinor);
+            if (net < 0 || payment.CashTenderedMinor < net || (net == 0 && payment.CashTenderedMinor != 0))
+                throw new RuleViolation("El pago no cubre exactamente la venta. Solo el efectivo admite vuelto.");
+            var change = payment.CashTenderedMinor - net;
+            shift = shift with
+            {
+                SalesCount = shift.SalesCount + 1, SalesMinor = shift.SalesMinor + total,
+                NetCashMinor = shift.NetCashMinor + net, ChangeMinor = shift.ChangeMinor + change,
+                CardMinor = shift.CardMinor + payment.CardMinor, TransferMinor = shift.TransferMinor + payment.TransferMinor,
+                ExpectedMinor = shift.ExpectedMinor + net
+            };
+            return new(operation, Paid, actor, role.ToString(), now, shift, SaleId: saleId, Payment: payment, ChangeMinor: change);
+        }
+    }
+
+    private static void Reference(long amount, string? reference)
+    {
+        if (amount == 0 && reference == null) return;
+        if (amount == 0 || reference is not { Length: >= 4 and <= 12 } ||
+            !reference.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c == '-') ||
+            !reference.Any(char.IsAsciiLetterUpper) || !reference.Any(char.IsAsciiDigit))
+            throw new RuleViolation("Use un folio externo de 4 a 12 caracteres con letras mayúsculas y números, sin datos bancarios.");
+    }
+
+    public static CashEntry Count(CashShift? active, CashCountRequest request, Guid actor, DateTimeOffset now, bool close, OperatorRole role)
+    {
+        var shift = Next(active, request.ShiftId, request.ExpectedRevision);
+        var takeover = actor != shift.CashierId;
+        if (takeover && !(role == OperatorRole.Admin && close)) throw new AccessDenied();
+        if (request.CountedMinor < 0) throw new RuleViolation("Conteo negativo.");
+        var difference = checked(request.CountedMinor - shift.ExpectedMinor);
+        Reason(request.Reason, difference != 0 || takeover);
+        var count = new CashCount(request.CountedMinor, difference, request.Reason);
+        if (close) shift = shift with { ClosedAtUtc = now, Closing = count };
+        return new(request.OperationId, close ? Closed : Counted, actor, role.ToString(), now, shift, Count: count);
+    }
+
+    public static CashEntry Move(CashShift? active, CashMovementRequest request, Guid actor, DateTimeOffset now, OperatorRole role)
+    {
+        if (role != OperatorRole.Admin) throw new AccessDenied();
+        var shift = Next(active, request.ShiftId, request.ExpectedRevision);
+        Reason(request.Reason, true);
+        if (request.AmountMinor <= 0) throw new RuleViolation("El movimiento requiere un monto positivo.");
+        checked
+        {
+            var amount = request.AmountMinor;
+            shift = request.Direction switch
+            {
+                "Deposit" => shift with { DepositsMinor = shift.DepositsMinor + amount, ExpectedMinor = shift.ExpectedMinor + amount },
+                "Withdrawal" when amount <= shift.ExpectedMinor =>
+                    shift with { WithdrawalsMinor = shift.WithdrawalsMinor + amount, ExpectedMinor = shift.ExpectedMinor - amount },
+                _ => throw new RuleViolation("Movimiento inválido o efectivo insuficiente.")
+            };
+        }
+        return new(request.OperationId, Moved, actor, role.ToString(), now, shift, Movement: new(request.Direction, request.AmountMinor, request.Reason));
+    }
+
+    private static void Reason(string? reason, bool required)
+    {
+        if (!required && reason == null) return;
+        if (reason == null || reason.Length > 200 || reason.Trim().Length < 4 || reason.Any(char.IsControl))
+            throw new RuleViolation("Indique un motivo de 4 a 200 caracteres.");
+    }
+
+    public static CashEntry Validate(SyncEnvelope envelope, CashShift? active, SaleCompletedPayload? sale,
+        Func<Guid, OperatorRole>? currentRole)
+    {
+        var entry = sale == null ? BusinessEvents.Payload<CashEntry>(envelope) : sale.Cash;
+        if (entry?.Shift == null || entry.OperatorId == Guid.Empty || entry.Shift.Revision < 1)
+            throw new RuleViolation("Falta documento de caja.");
+        var actor = entry.OperatorId;
+        var role = entry.Role switch
+        {
+            "Admin" => OperatorRole.Admin,
+            "Cashier" => OperatorRole.Cashier,
+            _ => throw new RuleViolation("Rol de caja inválido.")
+        };
+        // Only the cloud checks live membership. Restore verifies the authorized historical role.
+        if (currentRole != null)
+        {
+            var permission = currentRole(actor);
+            if (permission is not (OperatorRole.Admin or OperatorRole.Cashier) ||
+                (envelope.Kind == Moved || envelope.Kind == Closed && active?.CashierId != actor) && permission != OperatorRole.Admin)
+                throw new OperationConflict("Se requiere conciliación de permisos de caja.");
+        }
+        var id = envelope.EventId;
+        var now = envelope.CreatedAtUtc;
+        var shift = entry.Shift.ShiftId;
+        var previous = entry.Shift.Revision - 1;
+        CashEntry computed;
+        try
+        {
+            computed = envelope.Kind switch
+            {
+                Opened => Open(active, new(id, entry.Shift.OpeningMinor), actor, now, role),
+                Paid when sale != null && sale.OperatorId == actor && sale.Sale.ShiftId == shift && entry.Payment != null =>
+                    Pay(active, shift, id, actor, now, sale.Sale.SaleId, sale.Sale.TotalMinor, entry.Payment, role),
+                Counted or Closed when entry.Count is { } count =>
+                    Count(active, new(id, shift, previous, count.CountedMinor, count.Reason), actor, now, envelope.Kind == Closed, role),
+                Moved when entry.Movement is { } move =>
+                    Move(active, new(id, shift, previous, move.Direction, move.AmountMinor, move.Reason), actor, now, role),
+                _ => throw new RuleViolation("Documento de caja incompleto.")
+            };
+        }
+        catch (AccessDenied) { throw new OperationConflict("El operador no está autorizado para este turno."); }
+        if (entry != computed || sale?.Sale.ChangeMinor != computed.ChangeMinor)
+            throw new RuleViolation("La caja no concilia con los movimientos anteriores.");
+        return computed;
+    }
+}

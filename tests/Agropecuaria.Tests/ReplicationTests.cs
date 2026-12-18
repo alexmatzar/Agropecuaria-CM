@@ -18,12 +18,16 @@ public sealed class ReplicationTests : IDisposable
     {
         var store = new SqlitePosStore(Path.Combine(path, name + ".db"), id, RandomNumberGenerator.GetBytes(32)); store.Initialize(); return store;
     }
+    private readonly Guid cashier = Guid.NewGuid();
+    private OperatorIdentity Login(SqlitePosStore store) => CashFixture.Login(store, sourceId, cashier);
     private (CreateSaleRequest Request, SaleResult Sale, List<CloudChange> Changes) Events()
     {
         var product = source.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5,
             [new("Pound", 500)], new("001234567890", "Alimento", "Marca", "Descripción")));
-        var request = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 18)]);
-        var sale = source.CompleteSale(request);
+        var actor = Login(source);
+        var shift = source.OpenShift(new(Guid.NewGuid(), 0), actor);
+        var request = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 18)], shift.OperationId, new(9000));
+        var sale = source.CompleteSale(request, actor);
         return (request, sale, source.ReadPending(100).Select((e, i) => new CloudChange(i + 1, e)).ToList());
     }
     private SqlitePosStore Replica(long head, bool writable = true)
@@ -36,25 +40,25 @@ public sealed class ReplicationTests : IDisposable
     [Fact]
     public void RestoringPagesReconstructStockReceiptsMetadataAndIdempotencyWithoutEcho()
     {
-        var data = Events(); var replica = Replica(2);
+        var data = Events(); var replica = Replica(3);
         Assert.False(replica.IsReady());
-        replica.ApplyPage(new(0, 1, 2, [data.Changes[0]]));
-        Assert.Throws<OperationConflict>(() => replica.CompleteSale(data.Request));
-        replica.ApplyPage(new(1, 2, 2, [data.Changes[1]]));
+        replica.ApplyPage(new(0, 1, 3, [data.Changes[0]]));
+        Assert.Throws<OperationConflict>(() => replica.CompleteSale(data.Request, Login(replica)));
+        replica.ApplyPage(new(1, 3, 3, [data.Changes[1], data.Changes[2]]));
         Assert.True(replica.IsReady());
         var product = Assert.Single(replica.ListProducts());
         Assert.Equal(482_000_000, product.StockBase); Assert.Equal("001234567890", product.Details!.Barcode);
         Assert.Equal(data.Sale, Assert.Single(replica.ListSales()));
-        Assert.Equal(data.Sale, replica.CompleteSale(data.Request)); // Retry after disaster recovery.
-        Assert.Equal(0, replica.PendingCount()); Assert.Equal(2, replica.CloudCursor());
+        Assert.Equal(data.Sale, replica.CompleteSale(data.Request, Login(replica))); // Retry after disaster recovery.
+        Assert.Equal(0, replica.PendingCount()); Assert.Equal(3, replica.CloudCursor());
     }
     [Fact]
     public void PageFailureRollsBackProductsSalesInboxAndCursorTogether()
     {
-        var data = Events(); var replica = Replica(2);
-        var payload = BusinessEvents.Payload<SaleCompletedPayload>(data.Changes[1].Envelope);
-        var invalid = data.Changes[1] with { Envelope = data.Changes[1].Envelope with { Payload = JsonSerializer.Serialize(payload with { Sale = payload.Sale with { TotalMinor = 1 } }) } };
-        Assert.Throws<RuleViolation>(() => replica.ApplyPage(new(0, 2, 2, [data.Changes[0], invalid])));
+        var data = Events(); var replica = Replica(3);
+        var payload = BusinessEvents.Payload<SaleCompletedPayload>(data.Changes[2].Envelope);
+        var invalid = data.Changes[2] with { Envelope = data.Changes[2].Envelope with { Payload = JsonSerializer.Serialize(payload with { Sale = payload.Sale with { TotalMinor = 1 } }) } };
+        Assert.Throws<RuleViolation>(() => replica.ApplyPage(new(0, 3, 3, [data.Changes[0], data.Changes[1], invalid])));
         Assert.Empty(replica.ListProducts()); Assert.Empty(replica.ListSales()); Assert.Equal(0, replica.CloudCursor());
     }
     [Fact]
@@ -62,27 +66,27 @@ public sealed class ReplicationTests : IDisposable
     {
         var data = Events();
         source.EnrollDevice(new(sourceId.DeviceId, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), true, 0));
-        var page = new CloudChangePage(0, 2, 2, data.Changes); source.ApplyPage(page); source.ApplyPage(page);
+        var page = new CloudChangePage(0, 3, 3, data.Changes); source.ApplyPage(page); source.ApplyPage(page);
         Assert.Equal(482_000_000, Assert.Single(source.ListProducts()).StockBase); Assert.Equal(0, source.PendingCount());
         Assert.Single(source.ListSales());
     }
     [Fact]
     public void WrongTenantGapsAndAlteredOwnEventsAreRejected()
     {
-        var data = Events(); var replica = Replica(2);
-        Assert.Throws<ReplicationRejected>(() => replica.ApplyPage(new(0, 1, 2, [data.Changes[0] with { Cursor = 2 }])));
-        Assert.Throws<ReplicationRejected>(() => replica.ApplyPage(new(0, 1, 2, [data.Changes[0] with
+        var data = Events(); var replica = Replica(3);
+        Assert.Throws<ReplicationRejected>(() => replica.ApplyPage(new(0, 1, 3, [data.Changes[0] with { Cursor = 2 }])));
+        Assert.Throws<ReplicationRejected>(() => replica.ApplyPage(new(0, 1, 3, [data.Changes[0] with
             { Envelope = data.Changes[0].Envelope with { TenantId = Guid.NewGuid() } }])));
         source.EnrollDevice(new(sourceId.DeviceId, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), true, 0));
-        Assert.Throws<ReplicationRejected>(() => source.ApplyPage(new(0, 1, 2, [data.Changes[0] with
+        Assert.Throws<ReplicationRejected>(() => source.ApplyPage(new(0, 1, 3, [data.Changes[0] with
             { Envelope = data.Changes[0].Envelope with { Payload = "{}" } }])));
-        Assert.Equal(0, replica.CloudCursor()); Assert.Equal(2, source.PendingCount());
+        Assert.Equal(0, replica.CloudCursor()); Assert.Equal(3, source.PendingCount());
     }
     [Fact]
     public void ReadReplicaCannotSellEvenWithAdministratorRequests()
     {
-        var data = Events(); var replica = Replica(2, false); replica.ApplyPage(new(0, 2, 2, data.Changes));
-        Assert.Throws<OperationConflict>(() => replica.CompleteSale(new(Guid.NewGuid(), data.Request.Lines)));
+        var data = Events(); var replica = Replica(3, false); replica.ApplyPage(new(0, 3, 3, data.Changes));
+        Assert.Throws<OperationConflict>(() => replica.CompleteSale(data.Request with { OperationId = Guid.NewGuid() }, Login(replica)));
         Assert.Equal(482_000_000, Assert.Single(replica.ListProducts()).StockBase);
     }
     [Fact]
@@ -110,8 +114,8 @@ public sealed class ReplicationTests : IDisposable
     {
         var data = Events(); source.EnrollDevice(new(sourceId.DeviceId, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), true, 0));
         var coordinator = new SyncCoordinator(source, new RevokedTransport(), source); await coordinator.RunOnceAsync();
-        Assert.Equal("Unauthorized", coordinator.Status.ErrorCode); Assert.Equal(2, source.PendingCount());
-        Assert.Throws<OperationConflict>(() => source.CompleteSale(new(Guid.NewGuid(), data.Request.Lines)));
+        Assert.Equal("Unauthorized", coordinator.Status.ErrorCode); Assert.Equal(3, source.PendingCount());
+        Assert.Throws<OperationConflict>(() => source.CompleteSale(data.Request with { OperationId = Guid.NewGuid() }, Login(source)));
     }
     private sealed class RevokedTransport : IChangeTransport
     {

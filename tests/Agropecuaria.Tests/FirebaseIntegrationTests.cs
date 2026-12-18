@@ -29,7 +29,9 @@ public sealed class FirebaseIntegrationTests
         var noLogin = await first.Http.PostAsJsonAsync("api/auth/login", new LoginRequest(demo.Email, demo.Password));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, noLogin.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await first.Http.GetAsync("api/products")).StatusCode);
-        var sale = await first.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(request.ProductId, "Piece", 1)]));
+        var shift = new OpenShiftRequest(Guid.NewGuid(), 0);
+        (await first.Http.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+        var sale = await first.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(request.ProductId, "Piece", 1)], shift.OperationId, new(100)));
         sale.EnsureSuccessStatusCode();
         var adminOffline = await first.Http.GetAsync("api/admin/users"); Assert.Equal(HttpStatusCode.ServiceUnavailable, adminOffline.StatusCode);
         demo.StartAuthority();
@@ -65,7 +67,7 @@ public sealed class FirebaseIntegrationTests
         using var update = await owner.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Viewer", true)); update.EnsureSuccessStatusCode();
         (await cashier.Http.PostAsync("api/auth/revalidate", null)).EnsureSuccessStatusCode();
         Assert.Equal("Viewer", (await cashier.Http.GetFromJsonAsync<UserView>("api/auth/me"))!.Role);
-        Assert.Equal(HttpStatusCode.Forbidden, (await cashier.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(Guid.NewGuid(), "Piece", 1)]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await cashier.Http.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(Guid.NewGuid(), "Piece", 1)], Guid.NewGuid(), new(100)))).StatusCode);
         using var wrongStore = demo.StartTerminal(Guid.NewGuid()); await demo.ReadyAsync(wrongStore.Http);
         Assert.Equal(HttpStatusCode.Unauthorized, (await wrongStore.Http.PostAsJsonAsync("api/auth/login", new LoginRequest(demo.Email, demo.Password))).StatusCode);
         using var disabled = await owner.Http.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Viewer", false)); disabled.EnsureSuccessStatusCode();

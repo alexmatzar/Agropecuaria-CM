@@ -32,7 +32,7 @@ La transacción del caso de uso está implementada por el adaptador de persisten
 ## Flujo de una venta y sincronización
 
 1. WPF crea y conserva un identificador de operación. El servicio valida unidades y consulta precios locales autorizados.
-2. Una transacción SQLite inmediata verifica existencias, descuenta stock, inserta venta, líneas, movimientos, resultado idempotente y evento outbox.
+2. Una transacción SQLite inmediata verifica existencias, descuenta stock, inserta venta, líneas, cobro en el turno del cajero, movimientos, resultado idempotente y evento outbox.
 3. El commit local confirma la venta. Impresión será una operación posterior reintentable, nunca un motivo para repetir el cobro o el descuento.
 4. El trabajador consulta la outbox en orden de secuencia y envía eventos versionados al receptor.
 5. El receptor valida identidad, guarda un inbox de deduplicación y confirma el `EventId` solo después de persistir.
@@ -78,6 +78,6 @@ Están implementados backups locales consistentes y cifrados, sin sesiones, con 
 
 ## Estado verificable
 
-Implementados: proyectos separados, API local, SQLite v5 cifrada, identidad central Firebase, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, cierre de venta con actor, ledger, outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
+Implementados: proyectos separados, API local, SQLite v6 cifrada, identidad central Firebase, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, [turnos de caja, cobros y arqueos](cash.md), outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
 
-El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Pendientes: proyecto Firebase real, despliegue PostgreSQL administrado, imágenes, invitación de cuentas existentes, auditoría operativa completa, recuperación de backups con pendientes, pantalla de login/administración WPF, migración del negocio real, impuestos, caja, impresoras, HTTPS/ACL/instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).
+El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Pendientes: proyecto Firebase real, despliegue PostgreSQL administrado, imágenes, invitación de cuentas existentes, auditoría operativa completa, recuperación de backups con pendientes, pantalla de login/administración WPF, migración del negocio real, impuestos, descuentos y devoluciones, pantallas de caja, impresoras, HTTPS/ACL/instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).

@@ -11,7 +11,12 @@ public interface IPosStore
     IReadOnlyList<InventoryDocument> ListInventory(OperatorIdentity actor, int limit = 100);
     ProductView CreateProduct(CreateProductRequest request, OperatorIdentity? actor = null);
     IReadOnlyList<ProductView> ListProducts();
-    SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity? actor = null);
+    SaleResult CompleteSale(CreateSaleRequest request, OperatorIdentity actor);
+    CashEntry OpenShift(OpenShiftRequest request, OperatorIdentity actor);
+    CashEntry CountCash(CashCountRequest request, OperatorIdentity actor, bool close);
+    CashEntry MoveCash(CashMovementRequest request, OperatorIdentity actor);
+    CashHistory CashHistory(OperatorIdentity actor);
+    IReadOnlyList<CashEntry> CashEntries(Guid shiftId, long afterRevision, OperatorIdentity actor);
 }
 
 public interface IOutbox

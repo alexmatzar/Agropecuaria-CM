@@ -7,8 +7,10 @@ public sealed record CreateProductRequest(Guid OperationId, Guid ProductId, stri
 public sealed record ProductView(Guid Id, string Name, string Dimension, string BaseUnit,
     long StockBase, List<PriceInput> Prices, ProductDetails? Details = null);
 public sealed record SaleLineInput(Guid ProductId, string Unit, decimal Quantity);
-public sealed record CreateSaleRequest(Guid OperationId, List<SaleLineInput> Lines);
-public sealed record SaleResult(Guid SaleId, long TotalMinor, string Currency, DateTimeOffset RecordedAtUtc);
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateSaleRequest(Guid OperationId, List<SaleLineInput> Lines, Guid ShiftId, PaymentInput Payment);
+public sealed record SaleResult(Guid SaleId, long TotalMinor, string Currency, DateTimeOffset RecordedAtUtc,
+    Guid? ShiftId = null, long? ChangeMinor = null);
 public sealed record SyncEnvelope(Guid EventId, Guid TenantId, Guid StoreId, Guid DeviceId,
     long Sequence, int SchemaVersion, string Kind, string Payload, DateTimeOffset CreatedAtUtc);
 public sealed record SyncAcknowledgement(Guid EventId);

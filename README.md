@@ -17,7 +17,8 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Una sesión validada permite continuar vendiendo sin conexión hasta 24 horas desde la última validación online. El servicio intenta renovarla cada minuto; una caída no extiende el plazo.
 - SQLite local cifrada con SQLite3 Multiple Ciphers/ChaCha20-Poly1305, clave por instalación, sobre recuperable y respaldo cifrado. Los tokens de renovación quedan dentro de la base cifrada.
 - [Compras, reabastecimiento y ajustes](docs/database-sync.md#compras-y-ajustes) con autorización de administrador, costos y control de referencias duplicadas.
-- Alta de productos, precios por unidad, inventario exacto y ventas. Venta, movimientos, resultado idempotente y outbox se confirman juntos.
+- Alta de productos, precios por unidad, inventario exacto y ventas. Venta, pago, movimientos, resultado idempotente y outbox se confirman juntos.
+- [Caja por cajero](docs/cash.md) con fondo inicial, cobro mixto, vuelto, entradas, retiros, arqueos y cierre. Una caja abierta por sucursal. La tarjeta y la transferencia se registran tras confirmación externa.
 - Envío automático a Cloud.Api/PostgreSQL con credenciales revocables por dispositivo, recepción idempotente y proyecciones transaccionales de catálogo, ventas y movimientos.
 - Descarga por cursor hacia otra SQLite cifrada; reconstruye datos sin descontar dos veces ni crear eventos de regreso. Una instalación nueva se mantiene bloqueada hasta completar la descarga.
 - Una autoridad de inventario por sucursal. Réplicas de consulta y reemplazo explícito del equipo escritor por Admin.
@@ -103,7 +104,10 @@ VS Code incluye **Backend local (Mac)**, **Cloud.Api (PostgreSQL local + Firebas
 | GET | `/api/admin/audit` | Auditoría local |
 | GET | `/api/admin/cloud-audit` | Auditoría central, requiere conexión y Admin |
 | GET / POST | `/api/products` | Inventario / entrada inicial |
-| POST | `/api/sales` | Venta transaccional |
+| POST | `/api/cash/open`, `/api/cash/count`, `/api/cash/close` | Apertura, arqueo y cierre |
+| POST | `/api/cash/movements` | Entrada o retiro de efectivo con motivo, solo Admin |
+| GET | `/api/cash/shifts`, `/api/cash/shifts/{id}/entries?afterRevision=0` | Turnos y diario por cajero |
+| POST | `/api/sales` | Venta con turno abierto y pago obligatorio |
 | GET | `/api/sync/status` | Estado del envío de eventos |
 | GET | `/api/sales` | Últimos 100 recibos estructurados |
 | POST | `/api/admin/sync/enroll` | Registrar el dispositivo con aprobación online de Admin |
@@ -113,11 +117,11 @@ Una cuenta con contraseña temporal solo accede a su perfil, cambio de contrase�
 
 El alta de cuentas requiere OperationId estable. La migración SQL 003 registra el intento antes de llamar a Firebase, lo reanuda si se pierde la respuesta y confirma membresía/auditoría juntas. No almacena contraseñas ni permite adoptar otra identidad por correo. Ver [contrato y límites](docs/backend-readiness.md).
 
-Durante una restauración no se muestran existencias parciales: productos y ventas devuelven 409 hasta completar el cursor. La administración y el estado siguen disponibles. El trabajador opera con una credencial de dispositivo guardada dentro de SQLite cifrada; no depende de mantener abierta la sesión de un administrador.
+Durante una restauración no se muestran existencias parciales: productos, caja y ventas devuelven 409 hasta completar el cursor. La administración y el estado siguen disponibles. El trabajador opera con una credencial de dispositivo guardada dentro de SQLite cifrada; no depende de mantener abierta la sesión de un administrador.
 
 ## Conversión de la base antigua
 
-El esquema SQLite nuevo está en versión 5, con 18 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
+El esquema SQLite nuevo está en versión 6, con 20 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
 
 El conversor exige una copia consolidada y una convención de stock confirmada. No se seleccionó una automáticamente ni se reemplazó la base original o la del cliente. `legacy-plan` genera un informe; `legacy-import` comprueba ese informe y publica una copia cifrada nueva con manifiesto y sobre de recuperación. Las ventas antiguas textuales se conservan como archivo, sin inventar líneas ni volver a descontar inventario.
 
@@ -137,22 +141,30 @@ Cinco quintales de Guatemala equivalen a 500 lb. Tras vender 18 lb quedan **482 
 }
 ```
 
-Venta de 18 lb a Q5/lb:
+Abrir caja con Q50 mediante `POST /api/cash/open`. El identificador de esta operación será el del turno.
+
+```json
+{ "operationId": "ad432aa3-6e6a-4874-9fdc-1311f67da50b", "openingMinor": 5000 }
+```
+
+Registrar la venta de 18 lb a Q5/lb mediante `POST /api/sales`. El cliente entrega Q100 en efectivo.
 
 ```json
 {
   "operationId": "98812869-a2a2-44e1-8c55-cac54637ea58",
+  "shiftId": "ad432aa3-6e6a-4874-9fdc-1311f67da50b",
+  "payment": { "cashTenderedMinor": 10000 },
   "lines": [{ "productId": "29405494-15e2-4769-9a06-532b0f365f9c", "unit": "Pound", "quantity": 18 }]
 }
 ```
 
-Total Q90.00. Usar identificadores nuevos para operaciones nuevas y conservar el mismo `operationId` y contenido en reintentos. Otro contenido con el mismo identificador devuelve 409. Unidades: Piece, Hundred, Ounce, Pound, Arroba (25 lb), Quintal (100 lb).
+Total Q90.00, vuelto Q10.00 y efectivo esperado Q140.00. Ver [conteo y cierre](docs/cash.md). Usar identificadores nuevos para operaciones nuevas y conservar el mismo `operationId` y contenido en reintentos. Otro contenido con el mismo identificador devuelve 409. Unidades: Piece, Hundred, Ounce, Pound, Arroba (25 lb), Quintal (100 lb).
 
 ## Límites y siguiente entrega
 
 LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan Firebase real, despliegue administrado, TLS/ACL/identidad de servicio, instalador, invitaciones, observabilidad/retención, copias/PITR y ensayos de recuperación operativa.
 
-La sincronización actual cubre altas de catálogo, ventas, compras, ajustes y archivo histórico convertido; no implementa aún edición remota de precios, devoluciones, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. La reactivación de backups con ventas no enviadas requiere un procedimiento de conciliación todavía pendiente.
+La sincronización actual cubre altas de catálogo, ventas, cobros, turnos, arqueos, compras, ajustes y archivo histórico convertido; no implementa aún edición remota de precios, devoluciones, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. La reactivación de backups con ventas no enviadas requiere un procedimiento de conciliación todavía pendiente.
 
 WPF compila desde Mac, pero todavía no incorpora login ni caja completa. Ejecución visual, DPAPI, instalación y hardware deben probarse en Windows. La referencia AddWindowsService no equivale a un servicio ya instalado ni genera un MSI.
 

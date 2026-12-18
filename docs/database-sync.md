@@ -8,7 +8,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v5: 18 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v6 con 20 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
@@ -18,7 +18,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v5 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v6 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
@@ -26,6 +26,7 @@ Las migraciones v1 → v5 de la base nueva **no reconvierten stock**: ya estaba 
 |---|---|
 | Instalación y catálogo | installation, products, product_details, prices |
 | Operación transaccional | operations, sales, sale_lines, inventory_documents, inventory_movements, outbox |
+| Caja por cajero | cash_shifts, cash_entries |
 | Caché de identidad y auditoría | operators, sessions, cloud_sessions, security_audit |
 | Replicación | replication_state, replication_inbox |
 | Conservación de legado | legacy_records, legacy_blobs |
@@ -36,13 +37,15 @@ erDiagram
     products ||--o{ prices : precios
     products ||--o{ sale_lines : participa
     sales ||--|{ sale_lines : contiene
+    cash_shifts ||--|{ cash_entries : registra
+    sales |o--o| cash_entries : cobro
     products ||--o{ inventory_movements : movimientos
     operations ||--o| outbox : publica
     operators ||--o{ sessions : sesiones
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 18 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 20 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
 
@@ -72,6 +75,10 @@ Ejemplo para una compra de un quintal a Q400.00. Sustituir el identificador del 
 - PostgreSQL autentica al dispositivo escritor y verifica que el operador indicado conserve el rol Admin activo en la sucursal. Si perdió ese permiso, el evento queda pendiente de conciliación y se detiene el envío ordenado. Las réplicas recalculan costos y saldos antes de aplicar la página. No se vuelve a emitir el movimiento.
 - El costo documentado sirve para consultar compras. La valoración del inventario, cuentas por pagar, pagos al proveedor y facturación fiscal quedan fuera de este flujo.
 
+## Caja y pagos
+
+La [migración 005 de PostgreSQL](../src/Agropecuaria.Cloud.Infrastructure/Migrations/005_cash.sql) se aplica antes de actualizar el servicio local a SQLite v6. Los documentos anteriores se conservan con su formato original. Ver [permisos, conciliación, versión del contrato y despliegue](cash.md).
+
 ## PostgreSQL y migraciones SQL
 
 Cloud.Api mantiene identidad y negocio en módulos del mismo proceso. PostgreSQL conserva:
@@ -80,6 +87,7 @@ Cloud.Api mantiene identidad y negocio en módulos del mismo proceso. PostgreSQL
 - cloud_devices y cloud_device_audit: credenciales, revocaciones y reemplazos.
 - cloud_replication y cloud_events: cursor, inbox de deduplicación y eventos originales.
 - cloud_products, cloud_prices, cloud_sales, cloud_sale_lines y cloud_inventory_movements: proyecciones relacionales.
+- cloud_cash_shifts y cloud_cash_entries registran turnos y movimientos por negocio y sucursal.
 - cloud_legacy_records: archivo histórico textual convertido.
 - cloud_schema_migrations: versión, hash SHA-256 y fecha.
 
@@ -91,7 +99,7 @@ Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepci
 
 ## Protocolo de sincronización
 
-1. Una venta confirma líneas, stock, movimientos, resultado idempotente y outbox en una única transacción SQLite. No espera a PostgreSQL.
+1. Una venta confirma líneas, stock, pago, movimientos, resultado idempotente y outbox en una única transacción SQLite. No espera a PostgreSQL.
 2. El trabajador se autentica con una credencial de dispositivo independiente de la sesión del operador.
 3. PostgreSQL verifica dispositivo activo y escritor, alcance, versión, secuencia y contenido. El ID de negocio enviado en JSON no concede permisos.
 4. En una transacción guarda inbox/evento, aplica catálogo o venta, escribe movimientos y avanza secuencia/cursor.
@@ -99,7 +107,7 @@ Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepci
 6. La descarga entrega páginas ordenadas con cursor por sucursal. SQLite aplica datos, inbox y cursor juntos; un error revierte toda la página.
 7. Un evento propio ya existente se compara con el original y se confirma sin volver a descontar. Un evento descargado nunca genera outbox de regreso.
 
-Eventos soportados: ProductRegistered, SaleCompleted y LegacyRecordArchived. El precio, nombre, cantidad y total de las ventas se concilian contra el catálogo precedente. No se usan snapshots sumados ni “el último gana” para inventario.
+Se admiten ProductRegistered, InventoryRecorded, CashOpened, SalePaid, CashCounted, CashMoved, CashClosed y LegacyRecordArchived. SaleCompleted se reserva para el historial anterior a caja. El precio, nombre, cantidad y total de las ventas se concilian contra el catálogo precedente. No se usan snapshots sumados ni “el último gana” para inventario.
 
 Los eventos nuevos conservan el hash de la solicitud para recuperar su resultado idempotente. Eventos anteriores sin ese hash conservan su efecto e identificador, pero un reintento de comando restaurado requiere conciliación y responde conflicto, en vez de volver a vender.
 

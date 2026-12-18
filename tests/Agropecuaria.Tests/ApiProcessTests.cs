@@ -50,7 +50,9 @@ public sealed class ApiProcessTests
             using var product = await http.PostAsJsonAsync("api/products", new CreateProductRequest(Guid.NewGuid(), productId,
                 "Prueba HTTP", "Weight", "Quintal", 5, [new("Pound", 500)]));
             product.EnsureSuccessStatusCode();
-            var sale = new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Pound", 18)]);
+            var shift = new OpenShiftRequest(Guid.NewGuid(), 5000);
+            (await http.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+            var sale = new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Pound", 18)], shift.OperationId, new(10000));
             using var response = await http.PostAsJsonAsync("api/sales", sale); response.EnsureSuccessStatusCode();
             var receipt = await response.Content.ReadFromJsonAsync<SaleResult>(); Assert.NotNull(receipt);
             var stock = await http.GetFromJsonAsync<List<ProductView>>("api/products");
@@ -59,7 +61,7 @@ public sealed class ApiProcessTests
 
             Stop(api); api.Dispose(); api = Start(root, workspace, false);
             await WaitUntil(async () => (await http.GetAsync("health")).IsSuccessStatusCode);
-            var pending = await http.GetFromJsonAsync<SyncStatus>("api/sync/status"); Assert.Equal(2, pending!.PendingCount);
+            var pending = await http.GetFromJsonAsync<SyncStatus>("api/sync/status"); Assert.Equal(3, pending!.PendingCount);
             using var replay = await http.PostAsJsonAsync("api/sales", sale); replay.EnsureSuccessStatusCode();
             Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync<SaleResult>());
 
@@ -71,7 +73,7 @@ public sealed class ApiProcessTests
                 return status!.PendingCount == 0 && status.State == "UpToDate";
             });
             using var remoteHealth = await remote.GetFromJsonAsync<JsonDocument>("health");
-            Assert.Equal(2, remoteHealth!.RootElement.GetProperty("events").GetInt64());
+            Assert.Equal(3, remoteHealth!.RootElement.GetProperty("events").GetInt64());
         }
         finally
         {
@@ -124,16 +126,28 @@ public sealed class ApiProcessTests
             Assert.Equal(225, Assert.Single(history!).TotalCostMinor);
             Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("api/admin/inventory",
                 purchase with { OperationId = Guid.NewGuid() })).StatusCode);
-            using var sale = await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)]));
+            var shift = new OpenShiftRequest(Guid.NewGuid(), 0);
+            Assert.Equal(HttpStatusCode.BadRequest, (await cashier.PostAsJsonAsync("api/cash/open", new { shift.OperationId })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await cashier.PostAsJsonAsync("api/cash/open",
+                new { shift.OperationId, shift.OpeningMinor, CashierId = Guid.NewGuid() })).StatusCode);
+            (await cashier.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.BadRequest, (await cashier.PostAsJsonAsync("api/cash/close",
+                new { OperationId = Guid.NewGuid(), ShiftId = shift.OperationId, ExpectedRevision = 1 })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/cash/movements",
+                new CashMovementRequest(Guid.NewGuid(), shift.OperationId, 1, "Deposit", 500, "Fondo"))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await cashier.PostAsJsonAsync("api/sales",
+                new { OperationId = Guid.NewGuid(), Lines = new[] { new SaleLineInput(productId, "Piece", 1) } })).StatusCode);
+            using var sale = await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)], shift.OperationId, new(100)));
             sale.EnsureSuccessStatusCode();
             using var auditResponse = await admin.GetAsync("api/admin/audit"); auditResponse.EnsureSuccessStatusCode();
             var audit = (await auditResponse.Content.ReadFromJsonAsync<List<AuditView>>())!;
-            Assert.Contains(audit, e => e.Action == "SaleCompleted" && e.ActorId == user.Id);
+            Assert.Contains(audit, e => e.Action == "SalePaid" && e.ActorId == user.Id);
             using var update = await admin.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Viewer", true)); update.EnsureSuccessStatusCode();
             Assert.Equal(HttpStatusCode.Unauthorized, (await cashier.GetAsync("api/products")).StatusCode);
             await Login(cashier, "cashier", changedPassword);
             Assert.Equal(HttpStatusCode.OK, (await cashier.GetAsync("api/products")).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)]))).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/cash/shifts")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/sales", new CreateSaleRequest(Guid.NewGuid(), [new(productId, "Piece", 1)], shift.OperationId, new(100)))).StatusCode);
             using var reset = await admin.PostAsJsonAsync($"api/admin/users/{user.Id}/reset-password", new ResetPasswordRequest(AdminPassword)); reset.EnsureSuccessStatusCode();
             Assert.Equal(HttpStatusCode.Unauthorized, (await cashier.GetAsync("api/auth/me")).StatusCode);
             using var logout = await admin.PostAsync("api/auth/logout", null); Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);

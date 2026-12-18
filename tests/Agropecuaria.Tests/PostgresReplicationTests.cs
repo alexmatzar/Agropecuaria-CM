@@ -39,13 +39,15 @@ public sealed class PostgresReplicationTests : IDisposable
     {
         var product = source.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5,
             [new("Pound", 500)], new("001234567890", "Alimento", "Marca", "Descripción")));
-        source.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Pound", 18)]));
+        var admin = CashFixture.Login(source, identity, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        var shift = source.OpenShift(new(Guid.NewGuid(), 0), admin);
+        source.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Pound", 18)], shift.OperationId, new(9000)), admin);
         return source.ReadPending(100).ToList();
     }
     [Fact]
     public void MigrationsAreTransactionalRepeatableAndDetectAlteredHistory()
     {
-        directory.Initialize(); Assert.Equal(4, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        directory.Initialize(); Assert.Equal(5, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
         using (var connection = database.Open())
         using (var command = new NpgsqlCommand("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1", connection)) command.ExecuteNonQuery();
         Assert.Throws<InvalidOperationException>(directory.Initialize);
@@ -55,12 +57,12 @@ public sealed class PostgresReplicationTests : IDisposable
     {
         var actor = Actor(Register()); var data = Events();
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => cloud.Accept(actor, data[0]))));
-        cloud.Accept(actor, data[1]); cloud.Accept(actor, data[1]);
-        Assert.Equal(2, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
+        cloud.Accept(actor, data[1]); cloud.Accept(actor, data[2]); cloud.Accept(actor, data[2]);
+        Assert.Equal(3, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
         Assert.Equal(1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));
         Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
         Assert.Equal(9_000, database.Scalar<long>("SELECT total_minor FROM cloud_sales"));
-        Assert.Throws<OperationConflict>(() => cloud.Accept(actor, data[1] with { Payload = "{}" }));
+        Assert.Throws<OperationConflict>(() => cloud.Accept(actor, data[2] with { Payload = "{}" }));
     }
     [Fact]
     public void PurchasesAndAdjustmentsRequireMembershipAndReconcileBeforeAdvancing()
@@ -76,38 +78,84 @@ public sealed class PostgresReplicationTests : IDisposable
             [new(id, "Arroba", 2, 13500)], "Finca", "A-1"), admin);
         source.RecordInventory(new(Guid.NewGuid(), "Decrease", [new(id, "Ounce", 8)], Reason: "Merma"), admin);
         var events = source.ReadPending(100);
-        var entry = events[2];
+        var entry = events[3];
         Assert.Throws<OperationConflict>(() => cloud.Accept(writer, entry with
             { Payload = JsonSerializer.Serialize(purchase with { OperatorId = Guid.NewGuid() }) }));
         Assert.Throws<RuleViolation>(() => cloud.Accept(writer, entry with
             { Payload = JsonSerializer.Serialize(purchase with { TotalCostMinor = 1 }) }));
-        Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(3, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
         Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
         var second = directory.Add(owner, "other-admin", "second@example.test", "Second", "Admin");
         directory.SetPasswordChange(owner, second.Id, false);
         second = directory.Get(owner.TenantId, owner.StoreId, second.Uid)!;
         directory.Update(second, owner.Id, new("Viewer", true));
         Assert.Throws<OperationConflict>(() => cloud.Accept(writer, entry));
-        Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(3, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
         directory.Update(second, owner.Id, new("Admin", true));
-        cloud.Accept(writer, entry); cloud.Accept(writer, entry); cloud.Accept(writer, events[3]);
+        cloud.Accept(writer, entry); cloud.Accept(writer, entry); cloud.Accept(writer, events[4]);
         Assert.Equal(531_500_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
         Assert.Equal(2, database.Scalar<long>("SELECT COUNT(*) FROM cloud_inventory_documents"));
         Assert.Equal(4, database.Scalar<long>("SELECT COUNT(*) FROM cloud_inventory_movements"));
+        Assert.Equal(5, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+    }
+
+    [Fact]
+    public void CashRequiresCentralMembershipAndExactReconciliationBeforeAcknowledgement()
+    {
+        var writer = Actor(Register());
+        var events = Events();
+        cloud.Accept(writer, events[0]);
+        var sale = BusinessEvents.Payload<SaleCompletedPayload>(events[2]);
+        var historical = sale with { Cash = null, Sale = sale.Sale with { ShiftId = null, ChangeMinor = null } };
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[2] with
+        {
+            Sequence = 2, Kind = "SaleCompleted", Payload = JsonSerializer.Serialize(historical)
+        }));
+        var opening = BusinessEvents.Payload<CashEntry>(events[1]);
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[1] with
+            { Payload = JsonSerializer.Serialize(opening with { OperatorId = Guid.NewGuid() }) }));
+        cloud.Accept(writer, events[1]);
+        var wrong = sale with { Cash = sale.Cash! with { ChangeMinor = 1 } };
+        Assert.Throws<RuleViolation>(() => cloud.Accept(writer, events[2] with { Payload = JsonSerializer.Serialize(wrong) }));
+        var second = directory.Add(owner, "supervisor", "supervisor@example.test", "Second", "Admin");
+        directory.SetPasswordChange(owner, second.Id, false);
+        second = directory.Get(owner.TenantId, owner.StoreId, second.Uid)!;
+        directory.Update(second, owner.Id, new("Viewer", true));
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[2]));
+        Assert.Equal(500_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+        Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(0, database.Scalar<long>("SELECT count(*) FROM cloud_sales"));
+        Assert.Equal(1, database.Scalar<long>("SELECT revision FROM cloud_cash_shifts"));
+        directory.Update(second, owner.Id, new("Cashier", true));
+        cloud.Accept(writer, events[2]);
+        var admin = CashFixture.Login(source, identity, owner.Id, "Admin", owner.Uid, owner.Email);
+        source.MoveCash(new(Guid.NewGuid(), opening.OperationId, 2, "Withdrawal", 1000, "Banco"), admin);
+        var move = source.ReadPending(10)[3];
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, move));
+        directory.Update(second, owner.Id, new("Admin", true));
+        cloud.Accept(writer, move);
+        var close = source.CountCash(new(Guid.NewGuid(), opening.OperationId, 3, 8000), admin, true);
+        var last = source.ReadPending(10)[4];
+        Assert.Throws<RuleViolation>(() => cloud.Accept(writer, last with
+            { Payload = JsonSerializer.Serialize(close with { Shift = close.Shift with { ExpectedMinor = 1 } }) }));
         Assert.Equal(4, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        cloud.Accept(writer, last); cloud.Accept(writer, last);
+        Assert.Equal(4, database.Scalar<long>("SELECT count(*) FROM cloud_cash_entries"));
+        Assert.Equal(1, database.Scalar<long>("SELECT count(*) FROM cloud_cash_shifts WHERE closed"));
+        Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
     }
 
     [Fact]
     public void FailedProjectionNeverConsumesEventSequenceOrCursor()
     {
-        var actor = Actor(Register()); var data = Events(); cloud.Accept(actor, data[0]);
-        var payload = BusinessEvents.Payload<SaleCompletedPayload>(data[1]);
-        var invalid = data[1] with { Payload = JsonSerializer.Serialize(payload with { Sale = payload.Sale with { TotalMinor = 1 } }) };
+        var actor = Actor(Register()); var data = Events(); cloud.Accept(actor, data[0]); cloud.Accept(actor, data[1]);
+        var payload = BusinessEvents.Payload<SaleCompletedPayload>(data[2]);
+        var invalid = data[2] with { Payload = JsonSerializer.Serialize(payload with { Sale = payload.Sale with { TotalMinor = 1 } }) };
         Assert.Throws<RuleViolation>(() => cloud.Accept(actor, invalid));
-        Assert.Equal(1, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
         Assert.Equal(0, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));
         Assert.Equal(500_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
-        cloud.Accept(actor, data[1]); Assert.Equal(2, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
+        cloud.Accept(actor, data[2]); Assert.Equal(3, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
     }
     [Fact]
     public void PullRecoversEncryptedNewInstallationWithoutEchoOrRepeatedStockChanges()
@@ -119,7 +167,7 @@ public sealed class PostgresReplicationTests : IDisposable
         var page = cloud.Pull(Actor(registration), 0, 100); target.ApplyPage(page); target.ApplyPage(page);
         Assert.Equal(482_000_000, Assert.Single(target.ListProducts()).StockBase);
         Assert.Equal(9_000, Assert.Single(target.ListSales()).TotalMinor); Assert.Equal(0, target.PendingCount());
-        Assert.Equal(2, target.CloudCursor()); Assert.Equal("001234567890", Assert.Single(target.ListProducts()).Details!.Barcode);
+        Assert.Equal(3, target.CloudCursor()); Assert.Equal("001234567890", Assert.Single(target.ListProducts()).Details!.Barcode);
     }
     [Fact]
     public void DeviceSecretsCannotAuthorizeOtherTenantsAndRevocationIsEnforced()
@@ -141,7 +189,7 @@ public sealed class PostgresReplicationTests : IDisposable
         var next = Register(Guid.NewGuid(), replace: true);
         Assert.Null(Actor(old)); Assert.NotNull(Actor(next));
         var replica = Register(Guid.NewGuid(), writer: false);
-        Assert.Throws<AccessDenied>(() => cloud.Accept(Actor(replica), data[1] with { DeviceId = replica.DeviceId }));
+        Assert.Throws<AccessDenied>(() => cloud.Accept(Actor(replica), data[2] with { DeviceId = replica.DeviceId }));
         Assert.Single(cloud.Pull(Actor(next), 0, 100).Changes);
     }
     [Fact]
@@ -170,7 +218,7 @@ public sealed class PostgresReplicationTests : IDisposable
     {
         var actor = Actor(Register()); var data = Events(); foreach (var item in data) cloud.Accept(actor, item);
         source.ArchiveLegacyRecord(Guid.NewGuid(), new(new string('A', 64), "ventas", "1", "{\"total\":\"90\",\"ventashechas\":\"Texto original\"}"));
-        cloud.Accept(actor, source.ReadPending(100)[2]);
+        cloud.Accept(actor, source.ReadPending(100)[3]);
         Assert.Equal(1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_legacy_records"));
         Assert.Equal(1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));
         Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));

@@ -135,7 +135,9 @@ public sealed partial class SqlitePosStore : IReplicationStore
                 {
                     "ProductRegistered" => ReplayProduct(connection, transaction, envelope),
                     Inventory.Event => ReplayInventory(connection, transaction, envelope),
-                    "SaleCompleted" => ReplaySale(connection, transaction, envelope),
+                    "SaleCompleted" or CashLedger.Paid => ReplaySale(connection, transaction, envelope),
+                    CashLedger.Opened or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved =>
+                        ReplayCash(connection, transaction, envelope),
                     "LegacyRecordArchived" => ReplayLegacy(connection, transaction, envelope),
                     _ => throw new ReplicationRejected()
                 };
@@ -197,6 +199,9 @@ public sealed partial class SqlitePosStore : IReplicationStore
                 ("$quantity", line.Quantity.ToString(CultureInfo.InvariantCulture)), ("$base", line.QuantityBase), ("$price", line.UnitPriceMinor), ("$total", line.TotalMinor));
             Movement(connection, transaction, envelope.EventId, line.ProductId, -line.QuantityBase, "Sale", sale.RecordedAtUtc);
         }
+        if (envelope.Kind == CashLedger.Paid) ReplayCash(connection, transaction, envelope, payload);
+        else if (Scalar(connection, transaction, "SELECT 1 FROM cash_shifts LIMIT 1") != null)
+            throw new OperationConflict("Venta sin pago posterior a la primera apertura.");
         return sale;
     }
     private static LegacyRecordPayload ReplayLegacy(SqliteConnection connection, SqliteTransaction transaction, SyncEnvelope envelope)
@@ -222,12 +227,25 @@ public sealed partial class SqlitePosStore : IReplicationStore
             ("$id", productId.ToString()), ("$barcode", (object?)details.Barcode ?? DBNull.Value), ("$type", (object?)details.Type ?? DBNull.Value),
             ("$brand", (object?)details.Brand ?? DBNull.Value), ("$description", (object?)details.Description ?? DBNull.Value));
     }
-    public IReadOnlyList<SaleResult> ListSales(int limit = 100)
+    public IReadOnlyList<SaleResult> ListSales(int limit = 100, OperatorIdentity? viewer = null)
     {
         if (limit is < 1 or > 100) throw new RuleViolation("Límite inválido.");
-        using var connection = Open(); using var command = Command(connection, null, "SELECT id,total_minor,currency,recorded_at FROM sales ORDER BY recorded_at DESC,id LIMIT $limit", ("$limit", limit));
+        using var connection = Open(); using var tx = connection.BeginTransaction(deferred: true);
+        if (viewer != null)
+        {
+            RequireSession(connection, tx, viewer);
+            if ((long)Scalar(connection, tx, "SELECT ready FROM replication_state WHERE singleton=1")! != 1)
+                throw new OperationConflict("Enlace o restauración pendiente.");
+        }
+        using var command = Command(connection, tx, """
+            SELECT s.id,s.total_minor,s.currency,s.recorded_at,e.shift_id,e.change_minor FROM sales s
+            LEFT JOIN cash_entries e ON e.sale_id=s.id AND ($all=1 OR e.operator_id=$cashier)
+            ORDER BY s.recorded_at DESC,s.id LIMIT $limit
+            """, ("$limit", limit), ("$all", viewer is null or { Role: OperatorRole.Admin } ? 1 : 0),
+            ("$cashier", viewer?.Role == OperatorRole.Cashier ? viewer.Id.ToString() : ""));
         using var reader = command.ExecuteReader(); var sales = new List<SaleResult>();
-        while (reader.Read()) sales.Add(new(Guid.Parse(reader.GetString(0)), reader.GetInt64(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture)));
+        while (reader.Read()) sales.Add(new(Guid.Parse(reader.GetString(0)), reader.GetInt64(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture),
+            reader.IsDBNull(4) ? null : Guid.Parse(reader.GetString(4)), reader.IsDBNull(5) ? null : reader.GetInt64(5)));
         return sales;
     }
 }

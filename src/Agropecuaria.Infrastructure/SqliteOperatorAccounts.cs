@@ -118,7 +118,7 @@ public sealed partial class SqlitePosStore
         Execute(connection, transaction, "UPDATE sessions SET idle_expires_at=$idle WHERE token_hash=$hash",
             ("$idle", Timestamp(Now.AddMinutes(30))), ("$hash", TokenHash(token)));
         transaction.Commit();
-        return new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange);
+        return new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange) { SessionHash = TokenHash(token) };
     }
     public void Logout(string token)
     {

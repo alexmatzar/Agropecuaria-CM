@@ -28,7 +28,7 @@ Se verifican 18 de 24 criterios funcionales y técnicos de esta lista (75 %). Es
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | Conciliación/activación de backups con ventas no enviadas | Pendiente |
 | 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
-| 23 | Pagos, caja, descuentos y devoluciones | Pendiente |
+| 23 | [Pagos y caja](cash.md), descuentos y devoluciones | Parcial. Turnos, cobros, movimientos y arqueos implementados. Faltan descuentos y devoluciones |
 | 24 | Instalación/actualización y aceptación en Windows limpio | Pendiente |
 
 El porcentaje corresponde al backend MVP de esta lista. La UI, impresión, hardware, requisitos fiscales y la plataforma comercial SaaS requieren su propia aceptación. No se trasladan automáticamente a este porcentaje.

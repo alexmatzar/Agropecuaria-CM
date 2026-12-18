@@ -71,6 +71,8 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 builder.Services.AddWindowsService(options => options.ServiceName = "Agropecuaria.LocalApi");
 builder.Services.AddProblemDetails();
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.AllowDuplicateProperties = false);
 var identity = builder.Configuration.GetSection("Installation").Get<InstallationIdentity>()
     ?? throw new InvalidOperationException("Falta identidad de instalación.");
 if (identity.TenantId == Guid.Empty || identity.StoreId == Guid.Empty || identity.DeviceId == Guid.Empty || identity.Currency != "GTQ")
@@ -211,9 +213,21 @@ admin.MapGet("/cloud-audit", async (HttpContext context, CloudOperatorService cl
 app.MapGet("/api/products", (IPosStore pos) =>
 { if (!store.IsReady()) throw new OperationConflict("Enlace o restauración pendiente; consulte el estado de sincronización."); return Results.Ok(pos.ListProducts()); }).RequireAuthorization("Ready");
 app.MapPost("/api/products", (CreateProductRequest request, HttpContext context, IPosStore pos) => Results.Ok(pos.CreateProduct(request, Actor(context)))).RequireAuthorization("Admin");
+var cash = app.MapGroup("/api/cash").RequireAuthorization("Sell");
+cash.MapPost("/open", (OpenShiftRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.OpenShift(request, Actor(context))));
+cash.MapPost("/count", (CashCountRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.CountCash(request, Actor(context), false)));
+cash.MapPost("/close", (CashCountRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.CountCash(request, Actor(context), true)));
+cash.MapPost("/movements", (CashMovementRequest request, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.MoveCash(request, Actor(context)))).RequireAuthorization("Admin");
+cash.MapGet("/shifts", (HttpContext context, IPosStore pos) => Results.Ok(pos.CashHistory(Actor(context))));
+cash.MapGet("/shifts/{id:guid}/entries", (Guid id, long? afterRevision, HttpContext context, IPosStore pos) =>
+    Results.Ok(pos.CashEntries(id, afterRevision ?? 0, Actor(context))));
 app.MapPost("/api/sales", (CreateSaleRequest request, HttpContext context, IPosStore pos) => Results.Ok(pos.CompleteSale(request, Actor(context)))).RequireAuthorization("Sell");
-app.MapGet("/api/sales", () =>
-{ if (!store.IsReady()) throw new OperationConflict("Enlace o restauración pendiente; consulte el estado de sincronización."); return Results.Ok(store.ListSales()); }).RequireAuthorization("Ready");
+app.MapGet("/api/sales", (HttpContext context) =>
+    Results.Ok(store.ListSales(viewer: Actor(context)))).RequireAuthorization("Ready");
 app.MapGet("/api/sync/status", (SyncCoordinator sync) => Results.Ok(sync.Status)).RequireAuthorization("Ready");
 if (!serviceMode) app.Logger.LogWarning("Desarrollo: HTTP solo loopback. No usar datos reales.");
 await app.RunAsync();

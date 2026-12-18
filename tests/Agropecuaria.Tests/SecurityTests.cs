@@ -105,7 +105,7 @@ public sealed class SecurityTests : IDisposable
         var backup = Path.Combine(directory, "device-backup.db"); SqliteDatabase.Backup(Path.Combine(directory, "secure.db"), backup, key);
         var restored = new SqlitePosStore(backup, identity, key); restored.Initialize();
         Assert.Null(restored.Credential()); Assert.False(restored.IsReady()); Assert.Equal(secret, store.Credential()!.Secret);
-        Assert.Throws<OperationConflict>(() => restored.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Piece", 1)])));
+        Assert.Throws<OperationConflict>(() => restored.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Piece", 1)], Guid.NewGuid(), new(100)), new(Guid.NewGuid(), "test", "Test", OperatorRole.Cashier, false)));
         Assert.Equal(3, Assert.Single(restored.ListProducts()).StockBase);
     }
     [Fact]
@@ -186,6 +186,18 @@ public sealed class SecurityTests : IDisposable
         Assert.Throws<AccessDenied>(() => store.UpdateUser(actor, actor.Id, new("Admin", true)));
     }
     [Fact]
+    public void CashCannotReuseAnAuthenticatedIdentityAfterItsSessionExpires()
+    {
+        var (store, actor) = Admin();
+        var request = new OpenShiftRequest(Guid.NewGuid(), 1500);
+        store.OpenShift(request, actor);
+        clock.Advance(TimeSpan.FromMinutes(31));
+        Assert.Throws<AccessDenied>(() => store.OpenShift(request, actor));
+        Assert.Throws<AccessDenied>(() => store.CashHistory(actor));
+        Assert.Throws<AccessDenied>(() => store.CountCash(new(Guid.NewGuid(), request.OperationId, 1, 1500), actor, true));
+        Assert.Equal(1, store.PendingCount());
+    }
+    [Fact]
     public void AbsoluteSessionLifetimeCannotBeExtendedByActivity()
     {
         var (store, _) = Admin(); var login = store.Login(new("owner", Password));
@@ -218,7 +230,7 @@ public sealed class SecurityTests : IDisposable
         using (var connection = SqliteDatabase.Open(Path.Combine(directory, "secure.db"), key))
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "DROP TABLE inventory_documents; DROP TABLE product_details; DROP TABLE replication_state; DROP TABLE replication_inbox; DROP TABLE legacy_records; DROP TABLE legacy_blobs; ALTER TABLE sales DROP COLUMN source_operator_id; DROP TABLE cloud_sessions; ALTER TABLE sales DROP COLUMN operator_id; DROP TABLE sessions; DROP TABLE operators; DROP TABLE security_audit; PRAGMA user_version=1;";
+            command.CommandText = "DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; DROP TABLE product_details; DROP TABLE replication_state; DROP TABLE replication_inbox; DROP TABLE legacy_records; DROP TABLE legacy_blobs; ALTER TABLE sales DROP COLUMN source_operator_id; DROP TABLE cloud_sessions; ALTER TABLE sales DROP COLUMN operator_id; DROP TABLE sessions; DROP TABLE operators; DROP TABLE security_audit; PRAGMA user_version=1;";
             command.ExecuteNonQuery();
         }
         var migrated = Store(); Assert.Equal(7, Assert.Single(migrated.ListProducts()).StockBase);

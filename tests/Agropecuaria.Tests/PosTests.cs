@@ -17,16 +17,24 @@ public sealed class PosTests : IDisposable
     private SqlitePosStore NewStore() => new(Path.Combine(directory, "local.db"), identity);
     private ProductView Product(decimal opening = 5) => store.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Concentrado",
         "Weight", "Quintal", opening, [new("Pound", 500), new("Ounce", 40), new("Quintal", 45_000)]));
-    private static CreateSaleRequest Sale(Guid productId, decimal quantity, Guid? operation = null) =>
-        new(operation ?? Guid.NewGuid(), [new(productId, "Pound", quantity)]);
+    private readonly Guid shift = Guid.NewGuid();
+    private OperatorIdentity? authenticated;
+    private OperatorIdentity Cashier => authenticated ??= CashFixture.Login(store, identity, Guid.NewGuid());
+    private CreateSaleRequest Sale(Guid productId, decimal quantity, Guid? operation = null) =>
+        new(operation ?? Guid.NewGuid(), [new(productId, "Pound", quantity)], shift, new(100_000));
+    private SaleResult Sell(CreateSaleRequest request)
+    {
+        store.OpenShift(new(shift, 0), Cashier);
+        return store.CompleteSale(request, Cashier);
+    }
 
     [Fact]
     public void FiveQuintalsMinusEighteenPoundsLeaves482Pounds()
     {
-        var product = Product(); var result = store.CompleteSale(Sale(product.Id, 18));
+        var product = Product(); var result = Sell(Sale(product.Id, 18));
         Assert.Equal(482_000_000L, Assert.Single(store.ListProducts()).StockBase);
         Assert.Equal(9_000, result.TotalMinor);
-        Assert.Equal(2, store.PendingCount());
+        Assert.Equal(3, store.PendingCount());
     }
 
     [Theory]
@@ -49,34 +57,34 @@ public sealed class PosTests : IDisposable
     public void FailedMultiLineSaleRollsBackStockAndOutbox()
     {
         var product = Product(1);
-        var request = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 90), new(product.Id, "Pound", 20)]);
-        Assert.Throws<RuleViolation>(() => store.CompleteSale(request));
+        var request = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 90), new(product.Id, "Pound", 20)], shift, new(55_000));
+        Assert.Throws<RuleViolation>(() => Sell(request));
         Assert.Equal(100_000_000, Assert.Single(store.ListProducts()).StockBase);
-        Assert.Equal(1, store.PendingCount());
+        Assert.Equal(2, store.PendingCount());
     }
     [Fact]
     public void RetryingSaleReturnsSameReceiptWithoutDiscountingTwice()
     {
         var request = Sale(Product().Id, 18);
-        var original = store.CompleteSale(request);
-        Assert.Equal(original, store.CompleteSale(request));
+        var original = Sell(request);
+        Assert.Equal(original, Sell(request));
         Assert.Equal(482_000_000, Assert.Single(store.ListProducts()).StockBase);
-        Assert.Equal(2, store.PendingCount());
+        Assert.Equal(3, store.PendingCount());
     }
     [Fact]
     public void ReusingOperationIdForDifferentSaleConflicts()
     {
-        var request = Sale(Product().Id, 18); store.CompleteSale(request);
-        Assert.Throws<OperationConflict>(() => store.CompleteSale(Sale(request.Lines[0].ProductId, 19, request.OperationId)));
+        var request = Sale(Product().Id, 18); Sell(request);
+        Assert.Throws<OperationConflict>(() => Sell(Sale(request.Lines[0].ProductId, 19, request.OperationId)));
         Assert.Equal(482_000_000, Assert.Single(store.ListProducts()).StockBase);
     }
     [Fact]
     public void PendingEventsSurviveProcessRecreation()
     {
-        var request = Sale(Product().Id, 1); store.CompleteSale(request);
+        var request = Sale(Product().Id, 1); Sell(request);
         var reopened = NewStore(); reopened.Initialize();
-        Assert.Equal(2, reopened.PendingCount()); Assert.Equal(2, reopened.ReadPending(100).Count);
-        Assert.Equal(store.CompleteSale(request), reopened.CompleteSale(request));
+        Assert.Equal(3, reopened.PendingCount()); Assert.Equal(3, reopened.ReadPending(100).Count);
+        Assert.Equal(Sell(request), reopened.CompleteSale(request, Cashier));
     }
     [Fact]
     public void InstallationCannotSilentlyChangeTenant()
@@ -87,15 +95,15 @@ public sealed class PosTests : IDisposable
     [Fact]
     public async Task ConcurrentSalesNeverOversell()
     {
-        var id = Product(1).Id;
+        var id = Product(1).Id; store.OpenShift(new(shift, 0), Cashier);
         var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() =>
         {
-            try { store.CompleteSale(Sale(id, 20)); return true; }
+            try { Sell(Sale(id, 20)); return true; }
             catch (RuleViolation) { return false; }
         })));
         Assert.Equal(5, results.Count(success => success));
         Assert.Equal(0, Assert.Single(store.ListProducts()).StockBase);
-        Assert.Equal(6, store.PendingCount());
+        Assert.Equal(7, store.PendingCount());
     }
     [Fact]
     public async Task OfflineSalesAccumulateAndSynchronizeAfterRecovery()
@@ -104,10 +112,10 @@ public sealed class PosTests : IDisposable
         var sync = new SyncCoordinator(store, transport);
         var product = Product(); await sync.RunOnceAsync();
         Assert.Equal("Offline", sync.Status.State);
-        store.CompleteSale(Sale(product.Id, 18)); Assert.Equal(2, store.PendingCount());
+        Sell(Sale(product.Id, 18)); Assert.Equal(3, store.PendingCount());
         transport.Outcome = DeliveryOutcome.Accepted; await sync.RunOnceAsync();
         Assert.Equal(0, store.PendingCount()); Assert.Equal("UpToDate", sync.Status.State);
-        Assert.Equal(new long[] { 1, 2 }, transport.Delivered.Select(e => e.Sequence));
+        Assert.Equal(new long[] { 1, 2, 3 }, transport.Delivered.Select(e => e.Sequence));
         Assert.NotNull(sync.Status.LastSuccessUtc);
     }
     [Fact]

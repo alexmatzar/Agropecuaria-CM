@@ -32,9 +32,7 @@ public sealed class DevelopmentInbox(string path, InstallationIdentity identity)
     {
         if (envelope.TenantId != identity.TenantId || envelope.StoreId != identity.StoreId || envelope.DeviceId != identity.DeviceId)
             throw new RuleViolation("Evento ajeno a esta instalación.");
-        if (envelope.EventId == Guid.Empty || envelope.SchemaVersion != 1 || envelope.Sequence <= 0 ||
-            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event) || string.IsNullOrWhiteSpace(envelope.Payload))
-            throw new RuleViolation("Evento inválido.");
+        BusinessEvents.ValidateEnvelope(envelope);
         using var jsonDocument = JsonDocument.Parse(envelope.Payload);
         var json = JsonSerializer.Serialize(envelope);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));

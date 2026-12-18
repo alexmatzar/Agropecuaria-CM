@@ -45,7 +45,7 @@ public sealed partial class SqlitePosStore
             """, ("$hash", TokenHash(token)), ("$now", Timestamp(Now))) as string;
         if (id == null) return null;
         var row = FindOperator(connection, transaction, "id", id);
-        return row is not { Active: true } ? null : new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange);
+        return row is not { Active: true } ? null : new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange) { SessionHash = TokenHash(token) };
     }
     public CachedCloudSession? GetCloudSession(string token)
     {

@@ -10,7 +10,7 @@ namespace Agropecuaria.Cloud.Infrastructure;
 
 public sealed record DeviceIdentity(Guid TenantId, Guid StoreId, Guid DeviceId);
 
-public sealed class CloudReplication(Func<NpgsqlConnection> open)
+public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
 {
     public RegisteredDevice Register(Membership actor, RegisterDeviceRequest request)
     {
@@ -105,7 +105,17 @@ public sealed class CloudReplication(Func<NpgsqlConnection> open)
         {
             case "ProductRegistered": Product(connection, transaction, envelope); break;
             case Inventory.Event: ApplyInventory(connection, transaction, envelope); break;
-            case "SaleCompleted": Sale(connection, transaction, envelope); break;
+            case "SaleCompleted":
+                if (Scalar(connection, transaction, """
+                    SELECT legacy_sales FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device
+                    """, [.. Scope(actor.TenantId, actor.StoreId), ("device", actor.DeviceId)]) is not true)
+                    throw new OperationConflict("Se requiere un turno y un pago para esta venta.");
+                Sale(connection, transaction, envelope);
+                break;
+            case CashLedger.Paid: Sale(connection, transaction, envelope); break;
+            case CashLedger.Opened or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved:
+                ApplyCash(connection, transaction, envelope);
+                break;
             case "LegacyRecordArchived": Legacy(connection, transaction, envelope); break;
         }
         Execute(connection, transaction, "UPDATE cloud_devices SET last_sequence=@sequence WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device",
@@ -215,6 +225,7 @@ public sealed class CloudReplication(Func<NpgsqlConnection> open)
                 ("base", line.QuantityBase), ("price", line.UnitPriceMinor), ("total", line.TotalMinor)]);
             Movement(connection, transaction, envelope, index, line.ProductId, -line.QuantityBase, "Sale");
         }
+        if (envelope.Kind == CashLedger.Paid) ApplyCash(connection, transaction, envelope, payload);
     }
     private static void Legacy(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope)
     {

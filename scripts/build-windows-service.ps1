@@ -36,7 +36,7 @@ foreach($file in Get-ChildItem "$out/payload" -Recurse -File | Sort-Object FullN
     $refs.Add("<ComponentRef Id=`"$id`"/>")
 }
 @"
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="0.2.2" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="0.2.3" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
 <MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/>
 <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Agropecuaria CM Backend"/></StandardDirectory>
 $($components -join "`n")<Feature Id="Main" Title="Backend" Level="1">$($refs -join '')</Feature>

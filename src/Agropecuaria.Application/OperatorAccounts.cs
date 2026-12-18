@@ -3,7 +3,12 @@ using Agropecuaria.Domain;
 
 namespace Agropecuaria.Application;
 
-public sealed record OperatorIdentity(Guid Id, string Username, string DisplayName, OperatorRole Role, bool MustChangePassword);
+public sealed record OperatorIdentity(Guid Id, string Username, string DisplayName, OperatorRole Role, bool MustChangePassword)
+{
+    // Only used to recheck the authenticated session under the local write lock.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SessionHash { get; init; }
+}
 public interface IOperatorAccounts
 {
     UserView BootstrapAdministrator(string username, string displayName, string password);

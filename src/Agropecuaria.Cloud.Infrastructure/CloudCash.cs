@@ -1,0 +1,56 @@
+using System.Text.Json;
+using Agropecuaria.Application;
+using Agropecuaria.Contracts;
+using Agropecuaria.Domain;
+using Npgsql;
+
+namespace Agropecuaria.Cloud.Infrastructure;
+
+public sealed partial class CloudReplication
+{
+    private static void ApplyCash(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, SaleCompletedPayload? sale = null)
+    {
+        var scope = Scope(envelope.TenantId, envelope.StoreId);
+        // Accept holds the store lock. Check current central authorization even for delayed offline events.
+        OperatorRole Permission(Guid id) => Scalar(db, tx, """
+            SELECT role FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
+            AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
+            """, [.. scope, ("actor", id.ToString())]) switch
+        {
+            "Admin" => OperatorRole.Admin,
+            "Cashier" => OperatorRole.Cashier,
+            _ => throw new OperationConflict("Se requiere conciliación de permisos de caja.")
+        };
+        var json = Scalar(db, tx, """
+            SELECT e.entry_json::text FROM cloud_cash_shifts s JOIN cloud_cash_entries e
+            ON (e.tenant_id,e.store_id,e.shift_id,e.revision)=(s.tenant_id,s.store_id,s.id,s.revision)
+            WHERE s.tenant_id=@tenant AND s.store_id=@store AND NOT s.closed
+            """, scope);
+        var active = json == null ? null : JsonSerializer.Deserialize<CashEntry>((string)json)!.Shift;
+        var entry = CashLedger.Validate(envelope, active, sale, Permission);
+        var state = entry.Shift;
+        if (entry.Kind == CashLedger.Opened)
+        {
+            Execute(db, tx, """
+                INSERT INTO cloud_cash_shifts(tenant_id,store_id,id,cashier_id,revision,closed)
+                VALUES(@tenant,@store,@shift,@owner,1,false)
+                """, [.. scope, ("shift", state.ShiftId), ("owner", state.CashierId)]);
+            Execute(db, tx, "UPDATE cloud_devices SET legacy_sales=false WHERE tenant_id=@tenant AND store_id=@store AND legacy_sales", scope);
+        }
+        else if (Execute(db, tx, """
+            UPDATE cloud_cash_shifts SET revision=revision+1,closed=@closed
+            WHERE tenant_id=@tenant AND store_id=@store AND id=@shift AND revision=@previous AND NOT closed
+            """, [.. scope, ("shift", state.ShiftId), ("closed", state.ClosedAtUtc != null), ("previous", state.Revision - 1)]) != 1)
+            throw new OperationConflict("La caja cambió.");
+        if (Execute(db, tx, """
+            INSERT INTO cloud_cash_entries(tenant_id,store_id,shift_id,revision,operation_id,operator_id,kind,sale_id,
+                change_minor,card_ref,transfer_ref,entry_json)
+            VALUES(@tenant,@store,@shift,@revision,@op,@actor,@kind,@sale,@change,@card,@transfer,CAST(@json AS jsonb))
+            ON CONFLICT DO NOTHING
+            """, [.. scope, ("shift", state.ShiftId), ("revision", state.Revision), ("op", entry.OperationId),
+                ("actor", entry.OperatorId), ("kind", entry.Kind), ("sale", entry.SaleId), ("change", entry.ChangeMinor),
+                ("card", entry.Payment?.CardReference), ("transfer", entry.Payment?.TransferReference),
+                ("json", JsonSerializer.Serialize(entry))]) != 1)
+            throw new OperationConflict("Movimiento o folio de pago ya registrado.");
+    }
+}
