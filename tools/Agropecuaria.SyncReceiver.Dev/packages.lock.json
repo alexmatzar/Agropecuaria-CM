@@ -23,8 +23,8 @@
       "agropecuaria.application": {
         "type": "Project",
         "dependencies": {
-          "Agropecuaria.Contracts": "[1.0.0, )",
-          "Agropecuaria.Domain": "[1.0.0, )"
+          "Agropecuaria.Contracts": "[2.0.0-alpha.1, )",
+          "Agropecuaria.Domain": "[2.0.0-alpha.1, )"
         }
       },
       "agropecuaria.contracts": {
@@ -36,7 +36,7 @@
       "agropecuaria.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Agropecuaria.Application": "[1.0.0, )",
+          "Agropecuaria.Application": "[2.0.0-alpha.1, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.14, )",
           "SQLite3MC.PCLRaw.bundle": "[2.6.1, )",
           "System.Security.Cryptography.ProtectedData": "[10.0.14, )"

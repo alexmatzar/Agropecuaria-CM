@@ -1,6 +1,10 @@
 param([string]$Output = ".artifacts/windows-x64")
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
+$sdkVersion = dotnet --version
+if ($LASTEXITCODE -ne 0 -or [version]$sdkVersion -lt [version]'10.0.405') {
+    throw 'Se requiere el SDK 10.0.405 o posterior para incluir ASP.NET Core 10.0.16 o posterior.'
+}
 $env:NUGET_HTTP_CACHE_PATH = Join-Path (Get-Location) ".cache/nuget-http"
 $destination = [IO.Path]::GetFullPath($Output)
 if (Test-Path $destination) { throw "El destino ya existe; use una carpeta nueva." }

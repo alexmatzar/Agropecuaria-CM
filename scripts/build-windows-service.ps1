@@ -1,5 +1,9 @@
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
+$sdkVersion = dotnet --version
+if ($LASTEXITCODE -ne 0 -or [version]$sdkVersion -lt [version]'10.0.405') {
+    throw 'Se requiere el SDK 10.0.405 o posterior para incluir ASP.NET Core 10.0.16 o posterior.'
+}
 $out=Join-Path $PWD '.artifacts/service'
 if (Test-Path $out) { throw 'Use una carpeta de build limpia.' }
 New-Item -ItemType Directory -Path "$out/payload" -Force | Out-Null
@@ -32,7 +36,7 @@ foreach($file in Get-ChildItem "$out/payload" -Recurse -File | Sort-Object FullN
     $refs.Add("<ComponentRef Id=`"$id`"/>")
 }
 @"
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="0.2.1" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="0.2.2" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
 <MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/>
 <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Agropecuaria CM Backend"/></StandardDirectory>
 $($components -join "`n")<Feature Id="Main" Title="Backend" Level="1">$($refs -join '')</Feature>
