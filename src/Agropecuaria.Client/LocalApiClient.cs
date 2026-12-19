@@ -6,6 +6,30 @@ namespace Agropecuaria.Client;
 
 public sealed class LocalApiClient(HttpClient http, string accessToken)
 {
+    public Task<ImageTransferStatus> GetImageStatusAsync(CancellationToken ct = default) =>
+        Get<ImageTransferStatus>("api/admin/images/status", ct);
+    public async Task<byte[]?> GetProductImageAsync(Guid productId, CancellationToken ct = default)
+    {
+        using var request = Request(HttpMethod.Get, $"api/products/{productId}/image");
+        using var response = await http.SendAsync(request, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+    public Task<ProductImageChange> SetProductImageAsync(Guid productId, Guid operationId, byte[] bytes, string mime, CancellationToken ct = default) =>
+        ChangeImageAsync(productId, operationId, new ByteArrayContent(bytes) { Headers = { ContentType = new MediaTypeHeaderValue(mime) } }, ct);
+    public Task<ProductImageChange> RemoveProductImageAsync(Guid productId, Guid operationId, CancellationToken ct = default) =>
+        ChangeImageAsync(productId, operationId, null, ct);
+
+    private async Task<ProductImageChange> ChangeImageAsync(Guid productId, Guid operationId, HttpContent? body, CancellationToken ct)
+    {
+        using var request = Request(body == null ? HttpMethod.Delete : HttpMethod.Put, $"api/admin/products/{productId}/image?operationId={operationId}");
+        request.Content = body;
+        using var response = await http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ProductImageChange>(ct) ?? throw new HttpRequestException("Respuesta vacía.");
+    }
+
     public Task<BackupStatus> GetBackupStatusAsync(CancellationToken ct = default) =>
         Get<BackupStatus>("api/admin/backups/status", ct);
     public Task<BackupStatus> CreateBackupAsync(CancellationToken ct = default) =>

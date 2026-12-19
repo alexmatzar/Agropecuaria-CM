@@ -8,17 +8,17 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v8 con 23 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v9 con 25 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
 | Datos y lógica SQL en ventanas | Persistencia exclusiva del servicio; WPF usa REST |
 | Sin registro fiable de entrega a la nube | Outbox local, inbox central, secuencia, acuse persistido y feed por cursor |
-| Fotos BLOB mezcladas con catálogo | Legado conservado cifrado; almacenamiento de objetos para imágenes pendiente |
+| Fotos BLOB mezcladas con catálogo | Legado conservado cifrado; fotos nuevas WebP deduplicadas en SQLite y almacenamiento de objetos |
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v8 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v9 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
@@ -30,6 +30,7 @@ Las migraciones v1 → v8 de la base nueva **no reconvierten stock**: ya estaba 
 | Caché de identidad y auditoría | operators, sessions, cloud_sessions, security_audit |
 | Replicación | replication_state, replication_inbox |
 | Recuperación | recovery_state, recovery_events |
+| Fotos de catálogo | product_images, image_objects |
 | Conservación de legado | legacy_records, legacy_blobs |
 
 ```mermaid
@@ -47,7 +48,7 @@ erDiagram
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 23 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 25 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
 
@@ -181,7 +182,7 @@ La carpeta completa contiene local.secure.db, installation.json, recovery-envelo
 
 Se conservan códigos con ceros iniciales, tipo, marca, descripción y precios. Clientes, ventas, notificaciones y valores originales se archivan sin reinterpretar su estructura. Las ventas antiguas no aparecen como ventas nuevas ni vuelven a descontar stock. El costo original se conserva: antes de calcular valoración/margen hay que conciliar si representaba costo total, por unidad comprada o por unidad base.
 
-Las fotos se conservan en legacy_blobs cifrada con sus hashes y referencias. El evento histórico contiene la referencia, no el binario. La subida/descarga de imágenes mediante almacenamiento de objetos está pendiente; una restauración solo desde nube todavía no recupera esos binarios.
+Las fotos se conservan en legacy_blobs cifrada con sus hashes y referencias. El evento histórico contiene la referencia, no el binario. Para las nuevas [imágenes de productos](product-images.md), SQLite v9 y la migración 008 separan vínculos y contenido. El archivo de fotos legacy requiere conservar el respaldo original.
 
 Las tres bases archivadas del repositorio permanecen intactas. No se importó automáticamente ninguna ni se utilizó información del cliente como datos de prueba.
 
@@ -216,7 +217,7 @@ En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), B
 
 ## Límites pendientes
 
-Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, imágenes, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
+Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, validación del bucket real, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
 No hay aún edición remota de catálogo, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 

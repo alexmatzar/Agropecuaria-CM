@@ -12,9 +12,9 @@ Actualización 2026-11-01: [ADR 004](database-sync.md) incorpora PostgreSQL prob
 | Cloud.Api | Verificar identidad y consultar autorización vigente por negocio/sucursal | HTTP local de desarrollo, producción bloqueada |
 | CloudDirectory | Membresías, rol, activo, cambio obligatorio y versión | Probado con PostgreSQL 18.6 real y SQLite de desarrollo |
 | LocalApi / futuro servicio Windows | Sesión opaca local, casos de uso, persistencia y outbox | Implementado y probado en Mac |
-| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v8, probado |
+| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v9, probado |
 | WPF | Presentación mediante contratos REST | Base de consulta; login pendiente |
-| PostgreSQL / almacenamiento de objetos | Datos comerciales centrales / imágenes | Sync comercial probado localmente; imágenes y despliegue pendientes |
+| PostgreSQL / almacenamiento de objetos | Datos comerciales centrales / imágenes | Sincronización de datos e [imágenes](product-images.md) probada en desarrollo. Despliegue pendiente |
 
 Firebase soporta custom claims, pero guardamos la autoridad de roles en nuestra base central: el mismo UID puede pertenecer a distintos negocios con permisos diferentes. Los permisos no se deciden desde un rol enviado por WPF ni se almacenan solo en una máquina.
 
@@ -57,7 +57,7 @@ Usuarios y roles deben vivir en Firebase y la base de autoridad **desplegados y 
 
 En una instalación nueva, `Security.Cli enroll` autentica online y descubre sucursales autorizadas. Asigna TenantId/StoreId y un nuevo DeviceId antes de crear la base local; no toca una base existente ni persiste la contraseña usada. Después del login, `/api/admin/sync/enroll` registra el dispositivo comercial con aprobación online de Admin y secreto aleatorio independiente. La clave de dispositivo se guarda cifrada localmente; PostgreSQL conserva solo su hash. El servidor permite revocación y una sola autoridad de escritura por sucursal.
 
-Las pruebas de identidad recuperan usuario/rol. Las pruebas PostgreSQL + Firebase recuperan además catálogo, precios y ventas estructuradas después de registrar la réplica, por páginas con cursor persistente. El login por sí solo no activa esta descarga. Imágenes y datos nunca enviados siguen dependiendo del backup y su recuperación. No sincronizar archivos SQLite activos mediante carpetas compartidas.
+Las pruebas de identidad recuperan usuario/rol. Las pruebas PostgreSQL + Firebase recuperan además catálogo, precios y ventas estructuradas después de registrar la réplica, por páginas con cursor persistente. El login por sí solo no activa esta descarga. Las imágenes y los datos nunca enviados siguen dependiendo del backup y su recuperación. No sincronizar archivos SQLite activos mediante carpetas compartidas.
 
 ## Emulador reproducible
 

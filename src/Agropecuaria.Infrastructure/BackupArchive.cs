@@ -6,7 +6,9 @@ using Microsoft.Data.Sqlite;
 
 namespace Agropecuaria.Infrastructure;
 
-public sealed record BackupStamp(long LastOperation, long LastSequence, long LastAcknowledged, long Cursor, long LastAudit, long LastBlob);
+public sealed record BackupStamp(long LastOperation, long LastSequence, long LastAcknowledged, long Cursor, long LastAudit, long LastBlob,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    long ConfirmedImages = 0);
 public sealed record BackupManifest(int Version, Guid Id, DateTimeOffset CreatedAtUtc, InstallationIdentity Installation,
     BackupStamp Stamp, long Pending, string DatabaseSha256, string EnvelopeSha256);
 internal sealed record AuthenticatedManifest(BackupManifest Manifest, string Tag);
@@ -41,7 +43,15 @@ public static class BackupArchive
             """;
         using var reader = command.ExecuteReader(); reader.Read();
         if (reader.GetInt64(6) != 0) throw new OperationConflict("La recuperación todavía no concluye. Conserve el respaldo de origen.");
-        return new(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5));
+        using var images = db.CreateCommand();
+        images.CommandText = "PRAGMA user_version";
+        long count = 0;
+        if ((long)images.ExecuteScalar()! >= 9)
+        {
+            images.CommandText = "SELECT count(*) FROM image_objects WHERE confirmed=1";
+            count = (long)images.ExecuteScalar()!;
+        }
+        return new(reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5), count);
     }
 
     internal static void PrivateDirectory(string path)

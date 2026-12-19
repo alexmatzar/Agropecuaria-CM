@@ -28,7 +28,7 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Cliente HTTP y base WPF de consulta, sin acceso a SQLite ni su clave.
 - WPF con modo explícito --preview y datos ficticios para revisar la ventana sin configurar el backend. GitHub Actions produce un paquete Windows x64 autocontenido y una captura WPF real.
 
-Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La sincronización comercial ya funciona entre procesos locales usando PostgreSQL; aún no hay servidor público. Las imágenes se conservan localmente: su sincronización mediante almacenamiento de objetos está pendiente. Datos que nunca se enviaron o respaldaron fuera del equipo no se recuperan por iniciar sesión.
+Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La sincronización comercial ya funciona entre procesos locales usando PostgreSQL; aún no hay servidor público. Las [fotos de productos](docs/product-images.md) se comprimen a WebP en el POS y se sincronizan por contenido con almacenamiento de objetos. El adaptador de Google Cloud Storage está preparado y pendiente de validación con un bucket real. Datos que nunca se enviaron o respaldaron fuera del equipo no se recuperan por iniciar sesión.
 
 ## Preparar y verificar en Mac
 
@@ -125,7 +125,7 @@ Durante una restauración no se muestran existencias parciales: productos, caja 
 
 ## Conversión de la base antigua
 
-El esquema SQLite nuevo está en versión 8, con 23 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
+El esquema SQLite nuevo está en versión 9, con 25 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
 
 El conversor exige una copia consolidada y una convención de stock confirmada. No se seleccionó una automáticamente ni se reemplazó la base original o la del cliente. `legacy-plan` genera un informe; `legacy-import` comprueba ese informe y publica una copia cifrada nueva con manifiesto y sobre de recuperación. Las ventas antiguas textuales se conservan como archivo, sin inventar líneas ni volver a descontar inventario.
 

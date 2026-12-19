@@ -104,9 +104,39 @@ public sealed class PostgresReplicationTests : IDisposable
     }
 
     [Fact]
+    public void ImagesRequireAnAuthorizedReferenceAndDeviceInTheSameStore()
+    {
+        var registered = Register();
+        var writer = Actor(registered);
+        var reader = Actor(Register(Guid.NewGuid(), writer: false));
+        var admin = CashFixture.Login(source, identity, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        var product = source.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Test", "Count", "Piece", 1, [new("Piece", 100)]));
+        var data = ImageCodec.Compress(ProductImageTests.Sample(), "image/png");
+        var change = source.ChangeImage(product.Id, Guid.NewGuid(), data, admin);
+        var hash = change.Hash!;
+        var events = source.ReadPending(10);
+        cloud.Accept(writer, events[0]);
+        Assert.Throws<OperationConflict>(() => cloud.ImageKey(writer, hash, true));
+        Assert.Throws<OperationConflict>(() => cloud.Accept(writer, events[1] with
+            { Payload = JsonSerializer.Serialize(change with { OperatorId = Guid.NewGuid() }) }));
+        cloud.Accept(writer, events[1]);
+        cloud.Accept(writer, events[1]);
+        Assert.Equal(1, database.Scalar<long>("SELECT count(*) FROM cloud_product_images"));
+        Assert.Throws<RuleViolation>(() => cloud.ImageKey(writer, "../image", true));
+        Assert.Throws<AccessDenied>(() => cloud.ImageKey(reader, hash, true));
+        Assert.Throws<AccessDenied>(() => cloud.ImageKey(writer with { TenantId = Guid.NewGuid() }, hash, false));
+        Assert.Equal(cloud.ImageKey(writer, hash, true), cloud.ImageKey(reader, hash, false));
+        source.ChangeImage(product.Id, Guid.NewGuid(), null, admin);
+        cloud.Accept(writer, source.ReadPending(10)[2]);
+        Assert.Throws<OperationConflict>(() => cloud.ImageKey(reader, hash, false));
+        cloud.Revoke(owner, writer.DeviceId);
+        Assert.Throws<AccessDenied>(() => cloud.ImageKey(writer, hash, true));
+    }
+
+    [Fact]
     public void MigrationsAreTransactionalRepeatableAndDetectAlteredHistory()
     {
-        directory.Initialize(); Assert.Equal(7, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        directory.Initialize(); Assert.Equal(8, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
         using (var connection = database.Open())
         using (var command = new NpgsqlCommand("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1", connection)) command.ExecuteNonQuery();
         Assert.Throws<InvalidOperationException>(directory.Initialize);

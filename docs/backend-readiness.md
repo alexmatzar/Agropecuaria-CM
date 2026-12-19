@@ -2,7 +2,7 @@
 
 Alcance del MVP. primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
 
-Se verifican 20 de 24 criterios funcionales y técnicos de esta lista (83,3 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
+Se verifican 21 de 24 criterios funcionales y técnicos de esta lista (87,5 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
 
 | # | Criterio | Estado |
 |---|---|---|
@@ -23,7 +23,7 @@ Se verifican 20 de 24 criterios funcionales y técnicos de esta lista (83,3 %). 
 | 15 | Descarga y reconstrucción de datos enviados | Verificado |
 | 16 | Conversión de legado con informe y conciliación | Verificado con datos ficticios |
 | 17 | Snapshot consistente y cifrado sin clonar sesiones | Verificado |
-| 18 | Imágenes con almacenamiento y sincronización | Pendiente |
+| 18 | [Imágenes con almacenamiento y sincronización](product-images.md) | Verificado en desarrollo con almacenamiento local de prueba. Adaptador Google probado con cliente simulado |
 | 19 | Servicio Windows con TLS, ACL e identidad validados | Implementado en Staging; pendiente aceptación final |
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | [Respaldos automáticos y recuperación de ventas no enviadas](disaster-recovery.md) | Implementado con pruebas de reintentos, acuses perdidos, reanudación y conciliación |

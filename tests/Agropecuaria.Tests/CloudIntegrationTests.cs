@@ -9,6 +9,65 @@ namespace Agropecuaria.Tests;
 public sealed class CloudIntegrationTests
 {
     [Fact]
+    public async Task OfflinePhotosShareOneObjectAndReachAnotherEncryptedTerminal()
+    {
+        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        await demo.BootstrapAsync();
+        demo.StartAuthority();
+        await demo.WaitForAuthorityAsync();
+        using var source = demo.StartTerminal(commercial: true);
+        var http = source.Http;
+        await demo.ReadyAsync(http);
+        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
+        demo.StopAuthority();
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var bytes = ProductImageTests.Sample();
+        foreach (var id in ids)
+        {
+            var product = new CreateProductRequest(Guid.NewGuid(), id, "Producto", "Count", "Piece", 5, [new("Piece", 100)]);
+            (await http.PostAsJsonAsync("api/products", product)).EnsureSuccessStatusCode();
+            using var photo = ProductImageTests.Body(bytes);
+            (await http.PutAsync($"api/admin/products/{id}/image?operationId={Guid.NewGuid()}", photo)).EnsureSuccessStatusCode();
+        }
+        Assert.Equal(1, (await http.GetFromJsonAsync<ImageTransferStatus>("api/admin/images/status"))!.PendingUploads);
+        var original = await http.GetByteArrayAsync($"api/products/{ids[0]}/image");
+        var shift = new OpenShiftRequest(Guid.NewGuid(), 0);
+        (await http.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+        var sale = new CreateSaleRequest(Guid.NewGuid(), [new(ids[0], "Piece", 1)], shift.OperationId, new(100));
+        (await http.PostAsJsonAsync("api/sales", sale)).EnsureSuccessStatusCode();
+        demo.StartAuthority();
+        await AutomaticallySynchronized(http);
+        await ImagesReady(http);
+        Assert.Single(Directory.GetFiles(Path.Combine(Path.GetDirectoryName(source.Workspace)!, "image-objects"), "*.webp", SearchOption.AllDirectories));
+        using var replica = demo.StartTerminal(commercial: true);
+        await demo.ReadyAsync(replica.Http);
+        await FirebaseIntegrationTests.Login(replica.Http, demo.Email, demo.Password);
+        (await replica.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
+        await Synchronized(replica.Http);
+        await ImagesReady(replica.Http);
+        Assert.Single((await replica.Http.GetFromJsonAsync<List<SaleResult>>("api/sales"))!);
+        foreach (var id in ids) Assert.Equal(original, await replica.Http.GetByteArrayAsync($"api/products/{id}/image"));
+        (await http.DeleteAsync($"api/admin/products/{ids[0]}/image?operationId={Guid.NewGuid()}")).EnsureSuccessStatusCode();
+        await Synchronized(http);
+        await Synchronized(replica.Http);
+        Assert.Equal(HttpStatusCode.NotFound, (await replica.Http.GetAsync($"api/products/{ids[0]}/image")).StatusCode);
+        Assert.Equal(original, await replica.Http.GetByteArrayAsync($"api/products/{ids[1]}/image"));
+    }
+
+    private static async Task ImagesReady(HttpClient http)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            var status = await http.GetFromJsonAsync<ImageTransferStatus>("api/admin/images/status");
+            if (status is { State: "UpToDate", PendingUploads: 0, PendingDownloads: 0 }) return;
+            await Task.Delay(200);
+        }
+        Assert.Fail("No se completó la transferencia de imágenes.");
+    }
+
+    [Fact]
     public async Task OfflineBackupRecoversInANewProcessAfterTheOriginalTerminalIsLost()
     {
         using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);

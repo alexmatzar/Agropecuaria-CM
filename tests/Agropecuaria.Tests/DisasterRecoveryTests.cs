@@ -115,6 +115,29 @@ public sealed class DisasterRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void PreviousSchemaArchiveRestoresWithoutImageFieldsOrLostOperations()
+    {
+        using (var db = SqliteDatabase.Open(Database, sourceKey))
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = "DROP TABLE product_images; DROP TABLE image_objects; PRAGMA user_version=8";
+            cmd.ExecuteNonQuery();
+        }
+        var info = Backup();
+        Assert.DoesNotContain("ConfirmedImages", File.ReadAllText(Path.Combine(Archive, "manifest.json")));
+        var target = Fresh();
+        target.StageRestore(Archive, RecoveryKey);
+        Register(target, info.Id, 0);
+        target.ApplyPage(new(0, 0, 0, []));
+        var events = target.ReadPending(10);
+        Assert.Equal(2, events.Count);
+        target.ApplyPage(new(0, 2, 2, events.Select(Change).ToList()));
+        Assert.True(target.IsReady());
+        Assert.Equal(500_000_000, Assert.Single(target.ListProducts()).StockBase);
+        Assert.Equal(0, target.ImageStatus("UpToDate").PendingUploads);
+    }
+
+    [Fact]
     public void AcknowledgedEventsCannotBeReissuedIfServerHistoryIsShorter()
     {
         var events = source.ReadPending(10);

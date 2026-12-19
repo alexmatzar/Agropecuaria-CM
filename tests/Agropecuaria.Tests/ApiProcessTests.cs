@@ -105,6 +105,16 @@ public sealed class ApiProcessTests
             var productId = Guid.NewGuid();
             using var product = await admin.PostAsJsonAsync("api/products", new CreateProductRequest(Guid.NewGuid(), productId,
                 "Product", "Count", "Piece", 10, [new("Piece", 100)])); product.EnsureSuccessStatusCode();
+            var imagePath = $"api/admin/products/{productId}/image?operationId={Guid.NewGuid()}";
+            var viewImage = $"api/products/{productId}/image";
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(viewImage)).StatusCode);
+            Assert.Equal(HttpStatusCode.UnsupportedMediaType, (await admin.PutAsync(imagePath, new StringContent("invalid"))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsync(imagePath, ProductImageTests.Body([1, 2, 3]))).StatusCode);
+            using var photo = ProductImageTests.Body(ProductImageTests.Sample(width: 600, height: 400, noise: true));
+            Assert.True(photo.Headers.ContentLength > 256 * 1024);
+            (await admin.PutAsync(imagePath, photo)).EnsureSuccessStatusCode();
+            (await admin.PutAsync(imagePath, photo)).EnsureSuccessStatusCode();
+            Assert.Equal(1, (await admin.GetFromJsonAsync<ImageTransferStatus>("api/admin/images/status"))!.PendingUploads);
             using var create = await admin.PostAsJsonAsync("api/admin/users", new CreateUserRequest("cashier", "Cashier", "Cashier", AdminPassword));
             create.EnsureSuccessStatusCode(); var user = (await create.Content.ReadFromJsonAsync<UserView>())!;
             using var cashier = Client(); await Login(cashier, "cashier", AdminPassword);
@@ -115,6 +125,13 @@ public sealed class ApiProcessTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await cashier.GetAsync("api/auth/me")).StatusCode);
             await Login(cashier, "cashier", changedPassword);
             Assert.Equal(HttpStatusCode.OK, (await cashier.GetAsync("api/products")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PutAsync(imagePath, photo)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.DeleteAsync(imagePath)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/images/status")).StatusCode);
+            using var displayed = await cashier.GetAsync(viewImage);
+            displayed.EnsureSuccessStatusCode();
+            Assert.Equal("image/webp", displayed.Content.Headers.ContentType!.MediaType);
+            Assert.InRange((await displayed.Content.ReadAsByteArrayAsync()).Length, 1, 160 * 1024);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/backups/status")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsync("api/admin/backups", null)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/recovery")).StatusCode);

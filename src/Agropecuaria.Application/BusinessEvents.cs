@@ -15,7 +15,7 @@ public static class BusinessEvents
         if (envelope.EventId == Guid.Empty || envelope.TenantId == Guid.Empty || envelope.StoreId == Guid.Empty ||
             envelope.DeviceId == Guid.Empty || envelope.Sequence <= 0 || envelope.SchemaVersion != 1 ||
             string.IsNullOrWhiteSpace(envelope.Payload) || Encoding.UTF8.GetByteCount(envelope.Payload) > 262_144 ||
-            envelope.Kind is not ("ProductRegistered" or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"
+            envelope.Kind is not ("ProductRegistered" or ProductImages.Event or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"
                 or SaleAdjustments.Returned or SaleAdjustments.Voided or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved))
             throw new RuleViolation("Evento de negocio inválido o versión no admitida.");
     }

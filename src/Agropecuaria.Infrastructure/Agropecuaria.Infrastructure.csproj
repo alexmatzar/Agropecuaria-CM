@@ -5,5 +5,7 @@
     <PackageReference Include="SQLite3MC.PCLRaw.bundle" />
     <PackageReference Include="Microsoft.Extensions.Identity.Core" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
   </ItemGroup>
 </Project>

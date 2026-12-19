@@ -155,6 +155,7 @@ public sealed partial class SqlitePosStore : IReplicationStore
                 if (Scalar(connection, transaction, "SELECT id FROM operations WHERE id=$id", ("$id", envelope.EventId.ToString())) != null) throw new ReplicationRejected();
                 object result = envelope.Kind switch
                 {
+                    ProductImages.Event => SaveImage(connection, transaction, ProductImages.Read(envelope), null),
                     "ProductRegistered" => ReplayProduct(connection, transaction, envelope),
                     Inventory.Event => ReplayInventory(connection, transaction, envelope),
                     SaleAdjustments.Returned or SaleAdjustments.Voided => ReplayAdjustment(connection, transaction, envelope),

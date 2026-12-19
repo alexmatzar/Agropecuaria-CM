@@ -5,7 +5,7 @@ namespace Agropecuaria.Cloud.Api;
 
 public static class ReplicationEndpoints
 {
-    public static void Map(WebApplication app, CloudDirectory directory, CloudReplication replication)
+    public static void Map(WebApplication app, CloudDirectory directory, CloudReplication replication, IImageObjects storage)
     {
         Membership Admin(HttpContext context, Guid tenant, Guid store)
         {
@@ -19,6 +19,7 @@ public static class ReplicationEndpoints
         users.MapPost("/{device:guid}/revoke", (Guid tenant, Guid store, Guid device, HttpContext context) =>
         { replication.Revoke(Admin(context, tenant, store), device); return Results.NoContent(); });
         var devices = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/devices/{device:guid}/replication").RequireAuthorization("Device");
+        ImageEndpoints.Map(devices, replication, storage);
         devices.MapGet("/status", () => Results.Ok(new { Status = "Ready" }));
         devices.MapPost("/events", (SyncEnvelope envelope, HttpContext context) =>
             Results.Ok(replication.Accept((DeviceIdentity)context.Items["device"]!, envelope)));

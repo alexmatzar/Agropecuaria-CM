@@ -27,7 +27,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         }
         using var transaction = connection.BeginTransaction();
         var version = Convert.ToInt32(Scalar(connection, transaction, "PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version > 8) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
+        if (version > 9) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
         if (version == 0)
         {
             Execute(connection, transaction, """
@@ -81,6 +81,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 6) InitializeCash(connection, transaction);
         if (version < 7) InitializeAdjustments(connection, transaction);
         if (version < 8) InitializeRecovery(connection, transaction);
+        if (version < 9) InitializeImages(connection, transaction);
         transaction.Commit();
     }
 

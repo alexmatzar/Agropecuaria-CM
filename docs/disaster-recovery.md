@@ -12,7 +12,7 @@ Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para 
 
 ## Configurar los respaldos
 
-Aplicar primero la [migración central 007](../src/Agropecuaria.Cloud.Infrastructure/Migrations/007_recovery.sql). Al iniciar la versión actual, SQLite se actualiza a v8. Conservar la instalación y copias anteriores. La herramienta de recuperación admite manifiestos autenticados v2 de este esquema. Tras actualizar, generar y comprobar una copia nueva desde la instalación original. Una copia anterior sin autenticación necesita revisión separada.
+Aplicar primero la [migración central 008](../src/Agropecuaria.Cloud.Infrastructure/Migrations/008_product_images.sql). Al iniciar la versión actual, SQLite se actualiza a v9. Conservar la instalación y copias anteriores. La herramienta de recuperación admite manifiestos autenticados v2 de los esquemas v8 y v9. Tras actualizar, generar y comprobar una copia nueva desde la instalación original. Una copia anterior sin autenticación necesita revisión separada.
 
 El servicio revisa el estado al arrancar y cada cinco minutos. Con cambios escribe una copia completa en `.data/backups/pos-<id>`. Se conservan por defecto las 24 versiones más recientes de este dispositivo. Son versiones, no días. En reposo omite la creación si los indicadores de operaciones, cola, confirmaciones, cursor, auditoría y archivos históricos permanecen iguales. El respaldo se ejecuta fuera de la transacción de venta. Presupuestar espacio para las versiones, el respaldo en curso, la verificación y la base restaurada.
 
@@ -55,7 +55,7 @@ Cada paquete terminado contiene `local.secure.db` cifrada mediante SQLite3 Multi
 {"canWrite":true,"replaceWriter":true,"recoveryId":"<id-del-respaldo-verificado>"}
 ```
 
-6. Esperar a que `recovery.stage` sea `Complete` y `GET /api/sync/status` indique `UpToDate` con cero pendientes. Verificar que `originalPending = alreadyDelivered + requeued`. Comparar recibos, pagos, saldos, existencias y turno abierto con el arqueo físico antes de vender. No volver a cobrar una tarjeta ni repetir una venta para resolver una diferencia. Generar y verificar un respaldo de la nueva PC con **su nueva clave**.
+6. Esperar a que `recovery.stage` sea `Complete` y `GET /api/sync/status` indique `UpToDate` con cero pendientes. Verificar que `originalPending = alreadyDelivered + requeued`. Comparar recibos, pagos, saldos, existencias y turno abierto con el arqueo físico antes de vender. No volver a cobrar una tarjeta ni repetir una venta para resolver una diferencia. Verificar aparte las [fotos pendientes](product-images.md) en `GET /api/admin/images/status`. Generar y verificar un respaldo de la nueva PC con **su nueva clave**.
 
 ### Comandos en Windows
 

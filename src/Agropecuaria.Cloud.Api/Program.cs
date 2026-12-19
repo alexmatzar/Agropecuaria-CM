@@ -106,7 +106,16 @@ app.Use(async (context, next) =>
 });
 app.UseAuthentication(); app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(new { Status = "CloudAuthorityDevelopment", Directory = sqlite ? "SqliteDevelopmentOnly" : "PostgreSQL" })).AllowAnonymous();
-if (replication != null) ReplicationEndpoints.Map(app, directory, replication);
+if (replication != null)
+{
+    var bucket = builder.Configuration["Images:Bucket"];
+    if (emulator != null && !string.IsNullOrWhiteSpace(bucket))
+        throw new InvalidOperationException("El emulador no puede usar el almacenamiento real.");
+    IImageObjects storage = !string.IsNullOrWhiteSpace(bucket)
+        ? new GoogleImageObjects(Google.Cloud.Storage.V1.StorageClient.Create(), bucket)
+        : new DevelopmentImageObjects(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "image-objects"));
+    ReplicationEndpoints.Map(app, directory, replication, storage);
+}
 app.MapGet("/v1/auth/stores", (HttpContext context) => Results.Ok(directory.Discover(context.User.FindFirstValue(ClaimTypes.NameIdentifier)!)));
 app.MapPost("/v1/auth/authorize", (CloudAuthorizationRequest request, HttpContext context) =>
 {

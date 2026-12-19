@@ -108,6 +108,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         switch (envelope.Kind)
         {
             case "ProductRegistered": Product(connection, transaction, envelope); break;
+            case ProductImages.Event: ApplyImage(connection, transaction, envelope); break;
             case Inventory.Event: ApplyInventory(connection, transaction, envelope); break;
             case "SaleCompleted":
                 if (Scalar(connection, transaction, """

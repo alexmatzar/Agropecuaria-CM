@@ -142,6 +142,13 @@ else
     builder.Services.AddSingleton<ISyncTransport>(new HttpSyncTransport(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, endpoint, builder.Configuration["Sync:AccessToken"]));
 builder.Services.AddSingleton<SyncCoordinator>();
 builder.Services.AddHostedService<SyncWorker>();
+builder.Services.AddSingleton(store);
+builder.Services.AddSingleton<IImageTransport>(new CloudSyncTransport(
+    new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = ProductImages.MaxBytes },
+    commercialSync && syncEnabled ? cloudEndpoint : null, identity, store));
+builder.Services.AddSingleton<ImageWorker>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<ImageWorker>());
 var backups = new AutomaticBackups(dataDirectory, identity, databaseKey, new(
     builder.Configuration.GetValue("Backup:IntervalMinutes", 5), builder.Configuration.GetValue("Backup:Keep", 24),
     builder.Configuration["Backup:MirrorDirectory"], builder.Configuration.GetValue("Backup:Enabled", true)));
@@ -186,6 +193,7 @@ app.MapPost("/api/auth/password", async (ChangePasswordRequest request, HttpCont
     else await cloud.ChangePasswordAsync(Token(context), request, ct);
     return Results.NoContent();
 }).RequireAuthorization().RequireRateLimiting("credentials");
+ImageEndpoints.Map(app, store);
 var admin = app.MapGroup("/api/admin").RequireAuthorization("Admin");
 admin.MapPost("/inventory", (InventoryRequest request, HttpContext context, IPosStore pos) =>
     Results.Ok(pos.RecordInventory(request, Actor(context))));

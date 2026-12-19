@@ -31,6 +31,11 @@ public sealed partial class SqlitePosStore
         foreach (var table in new[] { "products", "prices", "product_details", "operations", "inventory_documents",
             "inventory_movements", "legacy_records", "legacy_blobs", "replication_inbox" })
             CopyRows(source, db, tx, table, $"SELECT * FROM {table} ORDER BY rowid");
+        if (Scalar(source, null, "PRAGMA user_version") is 9L)
+        {
+            CopyRows(source, db, tx, "image_objects", "SELECT hash,content,confirmed,0 FROM image_objects");
+            CopyRows(source, db, tx, "product_images", "SELECT product_id,hash,event_id FROM product_images");
+        }
         CopyRows(source, db, tx, "sales", """
             SELECT id,total_minor,currency,recorded_at,NULL,COALESCE(source_operator_id,operator_id),discount_minor,discount_json
             FROM sales ORDER BY rowid
@@ -59,7 +64,7 @@ public sealed partial class SqlitePosStore
         var cursor = stamp.Cursor;
         var hash = Scalar(source, null, "SELECT content_hash FROM replication_inbox WHERE cursor=$cursor",
             ("$cursor", cursor)) as string;
-        if (Value("PRAGMA user_version") != 8 || cursor != Value("SELECT count(*) FROM replication_inbox") ||
+        if (Value("PRAGMA user_version") is not (8 or 9) || cursor != Value("SELECT count(*) FROM replication_inbox") ||
             cursor > 0 && hash == null || included > stamp.LastAcknowledged ||
             included != Value("SELECT count(*) FROM outbox o JOIN replication_inbox i ON i.event_id=o.event_id") ||
             stamp.LastSequence != Value("SELECT count(*) FROM outbox") ||

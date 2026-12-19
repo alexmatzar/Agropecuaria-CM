@@ -7,7 +7,7 @@ using Agropecuaria.Contracts;
 
 namespace Agropecuaria.Infrastructure;
 
-public sealed class CloudSyncTransport(HttpClient client, Uri? authority, InstallationIdentity identity, IReplicationStore store) : IChangeTransport
+public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority, InstallationIdentity identity, IReplicationStore store) : IChangeTransport
 {
     public bool IsConfigured => authority != null && store.Credential() != null;
     private Uri Endpoint(string path) => new(authority!, $"v1/tenants/{identity.TenantId}/stores/{identity.StoreId}/devices/{identity.DeviceId}/replication/{path}");
@@ -16,7 +16,7 @@ public sealed class CloudSyncTransport(HttpClient client, Uri? authority, Instal
         var credential = store.Credential() ?? throw new CloudIdentityRejected();
         using var request = new HttpRequestMessage(method, Endpoint(path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Device", credential.Secret);
-        if (body != null) request.Content = JsonContent.Create(body);
+        if (body != null) request.Content = body as HttpContent ?? JsonContent.Create(body);
         try { return await client.SendAsync(request, ct); }
         catch (HttpRequestException) { throw new CloudUnavailable("La nube de datos no está disponible."); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new CloudUnavailable("La nube de datos no está disponible."); }
