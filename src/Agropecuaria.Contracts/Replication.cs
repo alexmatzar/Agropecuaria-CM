@@ -1,8 +1,8 @@
 namespace Agropecuaria.Contracts;
 
-public sealed record RegisterDeviceRequest(Guid DeviceId, bool CanWrite, bool ReplaceWriter, bool HasLocalData, string Secret);
-public sealed record EnrollSyncRequest(bool CanWrite, bool ReplaceWriter);
-public sealed record RegisteredDevice(Guid DeviceId, string Secret, bool CanWrite, long HeadCursor);
+public sealed record RegisterDeviceRequest(Guid DeviceId, bool CanWrite, bool ReplaceWriter, bool HasLocalData, string Secret, RecoveryCheckpoint? Recovery = null);
+public sealed record EnrollSyncRequest(bool CanWrite, bool ReplaceWriter, Guid? RecoveryId = null);
+public sealed record RegisteredDevice(Guid DeviceId, string Secret, bool CanWrite, long HeadCursor, Guid? RecoveryId = null);
 public sealed record CloudChange(long Cursor, SyncEnvelope Envelope);
 public sealed record CloudChangePage(long FromCursor, long ThroughCursor, long HeadCursor, List<CloudChange> Changes);
 public sealed record SaleLineSnapshot(Guid ProductId, string Name, string Unit, decimal Quantity,

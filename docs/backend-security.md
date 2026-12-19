@@ -107,7 +107,7 @@ bash scripts/security.sh backup /ruta/a/una-carpeta-nueva-de-respaldo
 
 El respaldo usa la API de backup de SQLite, incluye `local.secure.db` cifrada, `recovery-envelope.json`, identidad de instalación y manifiesto con SHA-256. Verifica integridad y elimina sesiones del snapshot para impedir que una restauración reactive tokens antiguos. La clave de recuperación no se copia al respaldo. La carpeta se considera completa solo si la herramienta termina correctamente y existe el manifiesto. No copiar el `.db` vivo ignorando WAL.
 
-Actualización ADR 004: cuando la instalación está enlazada a sincronización comercial, el snapshot elimina también su credencial de dispositivo y queda sin escritura. No se clona una autoridad activa mediante backup. La recuperación cloud en una instalación nueva está probada; reactivar un backup que tenga operaciones no enviadas exige una conciliación todavía pendiente. Los respaldos de instalaciones sin enrolamiento comercial conservan su estado local anterior.
+El manifiesto v2 lleva también autenticación HMAC. Se elimina la credencial de dispositivo de la copia y se bloquea la escritura. Para activar un equipo nuevo con pendientes seguir el [procedimiento de recuperación](disaster-recovery.md) que conserva identificadores y concilia con PostgreSQL.
 
 Para recuperar el sobre en otra computadora (con una nueva frase en `AGROPECUARIA_MASTER_PASSWORD`):
 
@@ -115,7 +115,7 @@ Para recuperar el sobre en otra computadora (con una nueva frase en `AGROPECUARI
 bash scripts/security.sh recover /ruta/respaldo/recovery-envelope.json /ruta/medio-separado/recuperacion.key /ruta/nuevo-keyring.json
 ```
 
-Este comando no instala ni reemplaza datos. Preparar una carpeta nueva de restauración, copiar la base cifrada e identidad, colocar el nuevo sobre como `.data/security/keyring.json` y validar identidad e inventario antes de usar. No sobrescribir la instalación actual. En Windows agregar `--windows-dpapi` y ejecutar bajo la identidad de destino del servicio.
+Este comando recupera únicamente el sobre de claves. En una PC nueva usar la herramienta de importación sobre una instalación vacía. Mantener intacta la instalación original.
 
 Solo para las pruebas legacy de cuentas locales, la herramienta **exige material de recuperación** y `AGROPECUARIA_ALLOW_LEGACY_LOCAL_TESTS=true`. No restablece contraseñas Firebase. Con `AGROPECUARIA_ADMIN_USERNAME` y `AGROPECUARIA_ADMIN_PASSWORD` suministrados de forma segura:
 
@@ -129,4 +129,4 @@ Solo restablece un administrador existente, revoca todas las sesiones y obliga a
 
 Las pruebas verifican base y WAL sin texto de negocio legible, clave errónea/ausente, recuperación y alteración del sobre, copia cifrada, sesiones excluidas de restauración, migración de esquema, roles por HTTP, revocación, caducidad/lockout y sincronización tras corte/reinicio.
 
-No declarar listo para cliente: transporte de desarrollo aún usa HTTP loopback; faltan TLS con certificados aprovisionados, ACL de directorios/servicio, validación DPAPI bajo la identidad dedicada del servicio Windows, instalador, actualizaciones y revisión de seguridad independiente. DPAPI CurrentUser ya se verificó en el runner Windows, sin demostrar todavía esa identidad de servicio. No se desplegó nube ni se cambiaron recursos Firebase. La interfaz de login y administración WPF no forma parte de esta entrega.
+El [servicio Windows de pruebas](windows-service.md) utiliza HTTPS, una cuenta virtual, ACL y DPAPI de máquina. Faltan la aceptación en Windows limpio, la actualización firmada y la revisión de seguridad independiente. La nube real y las pantallas WPF de administración siguen pendientes.

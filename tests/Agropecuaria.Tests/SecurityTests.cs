@@ -230,7 +230,7 @@ public sealed class SecurityTests : IDisposable
         using (var connection = SqliteDatabase.Open(Path.Combine(directory, "secure.db"), key))
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "ALTER TABLE operators DROP COLUMN max_discount_bps; DROP TABLE sale_adjustments; ALTER TABLE sales DROP COLUMN discount_json; ALTER TABLE sales DROP COLUMN discount_minor; DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; DROP TABLE product_details; DROP TABLE replication_state; DROP TABLE replication_inbox; DROP TABLE legacy_records; DROP TABLE legacy_blobs; ALTER TABLE sales DROP COLUMN source_operator_id; DROP TABLE cloud_sessions; ALTER TABLE sales DROP COLUMN operator_id; DROP TABLE sessions; DROP TABLE operators; DROP TABLE security_audit; PRAGMA user_version=1;";
+            command.CommandText = "ALTER TABLE operators DROP COLUMN max_discount_bps; DROP TABLE recovery_events; DROP TABLE recovery_state; DROP TABLE sale_adjustments; ALTER TABLE sales DROP COLUMN discount_json; ALTER TABLE sales DROP COLUMN discount_minor; DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; DROP TABLE product_details; DROP TABLE replication_state; DROP TABLE replication_inbox; DROP TABLE legacy_records; DROP TABLE legacy_blobs; ALTER TABLE sales DROP COLUMN source_operator_id; DROP TABLE cloud_sessions; ALTER TABLE sales DROP COLUMN operator_id; DROP TABLE sessions; DROP TABLE operators; DROP TABLE security_audit; PRAGMA user_version=1;";
             command.ExecuteNonQuery();
         }
         var migrated = Store(); Assert.Equal(7, Assert.Single(migrated.ListProducts()).StockBase);

@@ -120,6 +120,11 @@ public sealed class FirebaseIntegrationTests
             Assert.True(process.ExitCode == 0, string.Join("\n", Logs[process.Id]));
         }
         public void StartAuthority() => cloud = StartCloud();
+        public async Task WaitForAuthorityAsync()
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{cloudPort}/") };
+            await ReadyAsync(client);
+        }
         public void StopAuthority() { if (cloud != null) { Stop(cloud); cloud.Dispose(); cloud = null; } }
         private Process StartCloud(string? argument = null)
         {
@@ -147,6 +152,23 @@ public sealed class FirebaseIntegrationTests
             return terminalPath;
         }
         public Terminal StartTerminal(Guid? store = null, bool commercial = false) => StartPreparedTerminal(PrepareTerminal(store), commercial);
+        public async Task<Terminal> RestoreNewTerminalAsync(string sourcePath)
+        {
+            var destination = PrepareTerminal();
+            var folder = Directory.EnumerateDirectories(Path.Combine(sourcePath, ".data", "backups"), "pos-*")
+                .Single(p => BackupArchive.Verify(p, Path.Combine(sourcePath, "recovery.key")).Pending == 2);
+            var info = Info("Agropecuaria.Security.Cli", tooling: true);
+            info.Environment["AGROPECUARIA_WORKSPACE"] = destination;
+            info.Environment["AGROPECUARIA_MASTER_PASSWORD"] = Master;
+            info.ArgumentList.Add("stage-restore");
+            info.ArgumentList.Add(folder);
+            info.ArgumentList.Add(Path.Combine(sourcePath, "recovery.key"));
+            using var process = Start(info);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await process.WaitForExitAsync(timeout.Token);
+            Assert.True(process.ExitCode == 0, string.Join("\n", Logs[process.Id]));
+            return StartPreparedTerminal(destination, commercial: true);
+        }
         public async Task<Terminal> EnrollFreshTerminalAsync()
         {
             using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{cloudPort}/") };
@@ -181,7 +203,7 @@ public sealed class FirebaseIntegrationTests
             info.Environment["Sync__Enabled"] = commercial ? "true" : "false";
             info.Environment["Sync__Mode"] = commercial ? "Cloud" : "Development";
             info.Environment["LocalApi__Port"] = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return new Terminal(Start(info), new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/"), Timeout = TimeSpan.FromSeconds(15) });
+            return new Terminal(terminalPath, Start(info), new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/"), Timeout = TimeSpan.FromSeconds(15) });
         }
         private ProcessStartInfo Info(string project, bool tooling = false)
         {
@@ -211,8 +233,9 @@ public sealed class FirebaseIntegrationTests
         private static int Port() { using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); return ((IPEndPoint)listener.LocalEndpoint).Port; }
         private static void Stop(Process process) { if (!process.HasExited) { process.Kill(true); process.WaitForExit(); } }
         public void Dispose() { StopAuthority(); database?.Dispose(); Directory.Delete(path, true); }
-        public sealed class Terminal(Process process, HttpClient http) : IDisposable
+        public sealed class Terminal(string workspace, Process process, HttpClient http) : IDisposable
         {
+            public string Workspace => workspace;
             public HttpClient Http => http;
             public void Dispose() { http.Dispose(); Stop(process); process.Dispose(); }
         }

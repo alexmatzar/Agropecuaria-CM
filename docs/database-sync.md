@@ -8,7 +8,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v7 con 21 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v8 con 23 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
@@ -18,7 +18,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v7 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v8 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
@@ -29,6 +29,7 @@ Las migraciones v1 → v7 de la base nueva **no reconvierten stock**: ya estaba 
 | Caja por cajero | cash_shifts, cash_entries, sale_adjustments |
 | Caché de identidad y auditoría | operators, sessions, cloud_sessions, security_audit |
 | Replicación | replication_state, replication_inbox |
+| Recuperación | recovery_state, recovery_events |
 | Conservación de legado | legacy_records, legacy_blobs |
 
 ```mermaid
@@ -46,7 +47,7 @@ erDiagram
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 21 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 23 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
 
@@ -134,7 +135,7 @@ Una instalación nueva con datos centrales comienza sin autoridad de venta y des
 
 Un equipo desconectado no puede enterarse inmediatamente de su reemplazo. Al reconectar, su credencial se rechaza y conserva sus pendientes para conciliación. Antes de reemplazar físicamente una caja hay que revisar o recuperar sus operaciones no enviadas. Ningún login recupera información que jamás salió del disco perdido.
 
-Un backup de un dispositivo enlazado excluye sesiones y credencial de dispositivo; queda sin escritura para impedir clonarlo como segunda caja. La reactivación de un backup con pendientes requiere un procedimiento de conciliación aún no implementado. La restauración desde los eventos centrales en una instalación vacía sí está probada.
+SQLite v8 y la [migración 007](../src/Agropecuaria.Cloud.Infrastructure/Migrations/007_recovery.sql) habilitan la [recuperación con pendientes](disaster-recovery.md). La copia carece de sesiones y credencial. Se importa en un equipo nuevo de la misma sucursal. El registro administrativo comprueba el cursor y la secuencia del escritor bajo el bloqueo de sucursal. Una vez retirado el escritor anterior, se compara el historial y solo se reenvían los eventos ausentes con su identificador original. Las ventas permanecen bloqueadas hasta conciliar todos los eventos.
 
 ## Conversión del legado
 
@@ -215,7 +216,7 @@ En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), B
 
 ## Límites pendientes
 
-Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, imágenes, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR ensayadas, reactivación segura de backups con pendientes y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
+Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, imágenes, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
 No hay aún edición remota de catálogo, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 

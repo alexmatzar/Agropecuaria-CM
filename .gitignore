@@ -17,5 +17,8 @@ TestResults/
 *.pfx
 *.key
 *.recovery-key
+recovery-envelope.json
+keyring.json
+pos-*/manifest.json
 .env
 appsettings.*.local.json

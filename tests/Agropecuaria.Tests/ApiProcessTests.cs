@@ -115,6 +115,9 @@ public sealed class ApiProcessTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await cashier.GetAsync("api/auth/me")).StatusCode);
             await Login(cashier, "cashier", changedPassword);
             Assert.Equal(HttpStatusCode.OK, (await cashier.GetAsync("api/products")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/backups/status")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsync("api/admin/backups", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/recovery")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync("api/admin/users")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PostAsJsonAsync("api/admin/users", new CreateUserRequest("attacker", "Attacker", "Admin", changedPassword))).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.PatchAsJsonAsync($"api/admin/users/{user.Id}", new UpdateUserRequest("Admin", true))).StatusCode);

@@ -6,6 +6,12 @@ namespace Agropecuaria.Client;
 
 public sealed class LocalApiClient(HttpClient http, string accessToken)
 {
+    public Task<BackupStatus> GetBackupStatusAsync(CancellationToken ct = default) =>
+        Get<BackupStatus>("api/admin/backups/status", ct);
+    public Task<BackupStatus> CreateBackupAsync(CancellationToken ct = default) =>
+        Post<BackupStatus>("api/admin/backups", new { }, ct);
+    public Task<RecoveryResponse> GetRecoveryAsync(CancellationToken ct = default) =>
+        Get<RecoveryResponse>("api/admin/recovery", ct);
     public Task<SyncStatus> GetSyncStatusAsync(CancellationToken ct = default) => Get<SyncStatus>("api/sync/status", ct);
     public Task<List<ProductView>> GetProductsAsync(CancellationToken ct = default) => Get<List<ProductView>>("api/products", ct);
     public Task<InventoryDocument> RecordInventoryAsync(InventoryRequest request, CancellationToken ct = default) =>

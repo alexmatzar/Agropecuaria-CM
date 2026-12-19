@@ -25,19 +25,22 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         RequireAdmin(connection, transaction, actor);
         Execute(connection, transaction, "INSERT INTO cloud_replication(tenant_id,store_id) VALUES(@tenant,@store) ON CONFLICT DO NOTHING", Scope(actor.TenantId, actor.StoreId));
         var head = (long)Scalar(connection, transaction, "SELECT head_cursor FROM cloud_replication WHERE tenant_id=@tenant AND store_id=@store", Scope(actor.TenantId, actor.StoreId))!;
-        using (var existing = Command(connection, transaction, "SELECT secret_hash,active,can_write FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device",
+        var recoveryJson = request.Recovery == null ? null : JsonSerializer.Serialize(request.Recovery);
+        using (var existing = Command(connection, transaction, "SELECT secret_hash,active,can_write,recovery_checkpoint FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device",
             [.. Scope(actor.TenantId, actor.StoreId), ("device", request.DeviceId)]))
         using (var reader = existing.ExecuteReader())
         {
             if (reader.Read())
             {
                 if (!reader.GetBoolean(1) || reader.GetBoolean(2) != request.CanWrite ||
+                    (reader.IsDBNull(3) ? null : reader.GetString(3)) != recoveryJson ||
                     !CryptographicOperations.FixedTimeEquals((byte[])reader.GetValue(0), SHA256.HashData(secret)))
                     throw new OperationConflict("El dispositivo ya fue registrado con otra credencial o fue revocado.");
-                return new(request.DeviceId, request.Secret, request.CanWrite, head);
+                return new(request.DeviceId, request.Secret, request.CanWrite, head, request.Recovery?.RecoveryId);
             }
         }
-        if (request.HasLocalData && head > 0) throw new OperationConflict("La nube ya contiene datos. Recupere en una instalación vacía; no se mezclan inventarios.");
+        if (request.Recovery is { } point) CheckRecovery(connection, transaction, actor, request, point, head);
+        else if (request.HasLocalData && head > 0) throw new OperationConflict("La nube ya contiene datos. Recupere en una instalación vacía; no se mezclan inventarios.");
         if (request.CanWrite)
         {
             var writer = Scalar(connection, transaction, "SELECT device_id FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND active AND can_write", Scope(actor.TenantId, actor.StoreId));
@@ -50,12 +53,13 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
             }
         }
         Execute(connection, transaction, """
-            INSERT INTO cloud_devices(tenant_id,store_id,device_id,secret_hash,active,can_write,registered_by)
-            VALUES(@tenant,@store,@device,@hash,true,@write,@uid)
-            """, [.. Scope(actor.TenantId, actor.StoreId), ("device", request.DeviceId), ("hash", SHA256.HashData(secret)), ("write", request.CanWrite), ("uid", actor.Uid)]);
-        Audit(connection, transaction, actor, request.DeviceId, "DeviceRegistered");
+            INSERT INTO cloud_devices(tenant_id,store_id,device_id,secret_hash,active,can_write,registered_by,recovery_id,recovery_source,recovery_checkpoint)
+            VALUES(@tenant,@store,@device,@hash,true,@write,@uid,@snapshot,@source,@checkpoint)
+            """, [.. Scope(actor.TenantId, actor.StoreId), ("device", request.DeviceId), ("hash", SHA256.HashData(secret)), ("write", request.CanWrite), ("uid", actor.Uid),
+                ("snapshot", request.Recovery?.RecoveryId), ("source", request.Recovery?.SourceDeviceId), ("checkpoint", recoveryJson)]);
+        Audit(connection, transaction, actor, request.DeviceId, request.Recovery == null ? "DeviceRegistered" : "RecoveryRegistered");
         transaction.Commit();
-        return new(request.DeviceId, Convert.ToBase64String(secret), request.CanWrite, head);
+        return new(request.DeviceId, Convert.ToBase64String(secret), request.CanWrite, head, request.Recovery?.RecoveryId);
     }
     public void Revoke(Membership actor, Guid device)
     {

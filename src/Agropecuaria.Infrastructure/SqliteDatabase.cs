@@ -46,15 +46,18 @@ public static class SqliteDatabase
         // A restored backup must never revive captured bearer sessions.
         using (var revoke = destination.CreateCommand())
         {
-            revoke.CommandText = "DELETE FROM sessions;"; revoke.ExecuteNonQuery();
+            revoke.CommandText = "PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE; DELETE FROM sessions;";
+            revoke.ExecuteNonQuery();
             revoke.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='replication_state'";
             if ((long)revoke.ExecuteScalar()! == 1)
             {
-                revoke.CommandText = "UPDATE replication_state SET credential=NULL,can_write=0,ready=0,registration_pending=0 WHERE credential IS NOT NULL OR registration_pending=1";
+                revoke.CommandText = "UPDATE replication_state SET credential=NULL,can_write=0,ready=0,registration_pending=0";
                 revoke.ExecuteNonQuery();
             }
         }
         using var check = destination.CreateCommand(); check.CommandText = "PRAGMA integrity_check;";
         if ((string?)check.ExecuteScalar() != "ok") throw new IOException("Respaldo no verificado.");
+        check.CommandText = "PRAGMA foreign_key_check";
+        if (check.ExecuteScalar() != null) throw new IOException("Hay referencias inconsistentes en el respaldo.");
     }
 }

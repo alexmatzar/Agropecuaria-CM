@@ -10,7 +10,7 @@ Con el SDK .NET 10.0.405 o un parche posterior, en PowerShell 7 sobre Windows, d
 ./scripts/build-windows-service.ps1
 ```
 
-Genera `.artifacts/service/Agropecuaria-CM-Backend-Staging-x64.msi` y su SHA256. Instala WiX CLI 4.0.6 en `.cache/wix4`, nunca globalmente. El MSI de Staging usa ProductVersion 0.2.4 (tres componentes comparables por Windows Installer); la versión comercial futura 2.x puede actualizarlo. El MSI tiene identidad de actualización estable, rechaza downgrade y detiene el servicio al quitar/reemplazar binarios. No incluye WPF ni secretos. El artefacto `windows-service-msi` de GitHub Actions contiene este resultado.
+Genera `.artifacts/service/Agropecuaria-CM-Backend-Staging-x64.msi` y su SHA256. Instala WiX CLI 4.0.6 en `.cache/wix4`, nunca globalmente. El MSI de Staging usa ProductVersion 0.2.5 (tres componentes comparables por Windows Installer); la versión comercial futura 2.x puede actualizarlo. El MSI tiene identidad de actualización estable, rechaza downgrade y detiene el servicio al quitar/reemplazar binarios. No incluye WPF ni secretos. El artefacto `windows-service-msi` de GitHub Actions contiene este resultado.
 
 Solo en un runner/VM Windows desechable y con PowerShell elevado:
 
@@ -40,7 +40,7 @@ La configuración administrativa `service.json` vive en ProgramData/Agropecuaria
 
 DPAPI LocalMachine permite descifrar a cualquier proceso que obtenga el sobre: la ACL privada es parte indispensable de esta protección. No protege frente a un administrador comprometido. No se entrega la clave a WPF. El servicio crea su SQLite cifrada durante el primer arranque; un archivo de base existente sin sobre causa fallo en vez de crear una clave nueva.
 
-Tras arrancar y verificar HTTPS, el script exporta la clave de recuperación con DACL Administrators/SYSTEM, creación exclusiva y comparación SHA256 antes de eliminar la copia temporal de ProgramData. Después habilita arranque automático y reinicios con espera ante caída del proceso. Es necesario custodiar esa clave fuera de la PC junto con backups y su sobre de recuperación; la sincronización no reemplaza un backup.
+Tras arrancar y verificar HTTPS, el script exporta la clave de recuperación con DACL Administrators/SYSTEM, creación exclusiva y comparación SHA256 antes de eliminar la copia temporal de ProgramData. Después habilita arranque automático y reinicios con espera ante caída del proceso. Es necesario custodiar esa clave fuera de la PC y separada de los respaldos. Ver [política y recuperación en otra PC](disaster-recovery.md).
 
 ## Fallos y recuperación
 
@@ -58,12 +58,12 @@ Revisar después HTTPS y habilitar `Set-Service Agropecuaria.LocalApi -StartupTy
   'C:\ProgramData\AgropecuariaCM\.data\security\recovered-keyring.json' --windows-machine-dpapi
 ```
 
-La adopción de la copia restaurada y el sobre exige conservar identidad de instalación, ACL y originales; no renombrarlos mientras el servicio esté activo. La conciliación de ventas aún no enviadas sigue siendo otro criterio pendiente. La recuperación de una máquina perdida exige clave externa y backup; DPAPI de esa máquina no es portable.
+El comando anterior recupera únicamente el sobre para la misma base. Mantener intactos los originales, la identidad y los permisos. Para pasar a otra PC usar [verify-backup y stage-restore](disaster-recovery.md) con la clave externa. El equipo de reemplazo tendrá su propia clave y su propio identificador.
 
 Diagnóstico: visor de eventos Application/Service Control Manager y `Get-Service Agropecuaria.LocalApi`. Para instalar/desinstalar con log: `msiexec /i <ruta.msi> /l*v <ruta.log>` y `msiexec /x <ruta.msi> /l*v <ruta.log>`. La desinstalación detiene/elimina el servicio y sus binarios; conserva ProgramData, claves y certificados. No se eliminan automáticamente recursos de confianza que pueden hacer falta al reinstalar. Tras retirar definitivamente la instalación, un administrador debe retirar de My y Root solo el certificado cuyo thumbprint figura en service.json, después de custodiar datos y recuperación.
 
 ## Pendientes antes de producción
 
-Firma del MSI y ejecutables; renovación de certificado; actualización/rollback con dos versiones y fallos de energía; aceptación Windows limpio; conectar autoridad/Firebase reales; gestión de respaldo y restauración operativa. Production permanece bloqueado. Esta etapa no completa compras, caja, imágenes ni los demás criterios del backend MVP.
+Faltan la firma del MSI y ejecutables, renovación del certificado, actualización y reversión con dos versiones, simulacros de cortes, aceptación en Windows limpio, autoridad HTTPS y Firebase reales y pruebas operativas de recuperación. Production permanece bloqueado.
 
 Referencias: [servicios .NET](https://learn.microsoft.com/dotnet/core/extensions/windows-service), [cuentas de servicio](https://learn.microsoft.com/windows/win32/services/service-user-accounts), [alcances DPAPI](https://learn.microsoft.com/dotnet/api/system.security.cryptography.dataprotectionscope), [ServiceInstall de WiX](https://docs.firegiant.com/wix/schema/wxs/serviceinstall/).

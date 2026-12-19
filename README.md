@@ -16,6 +16,7 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Roles Admin, Cashier y Viewer aplicados en las APIs. Alta, cambio de rol, desactivación y contraseñas requieren conexión.
 - Una sesión validada permite continuar vendiendo sin conexión hasta 24 horas desde la última validación online. El servicio intenta renovarla cada minuto; una caída no extiende el plazo.
 - SQLite local cifrada con SQLite3 Multiple Ciphers/ChaCha20-Poly1305, clave por instalación, sobre recuperable y respaldo cifrado. Los tokens de renovación quedan dentro de la base cifrada.
+- [Respaldos automáticos y recuperación en otra PC](docs/disaster-recovery.md) con copia externa opcional, clave separada y conciliación de ventas antes de habilitar la caja.
 - [Compras, reabastecimiento y ajustes](docs/database-sync.md#compras-y-ajustes) con autorización de administrador, costos y control de referencias duplicadas.
 - Alta de productos, precios por unidad, inventario exacto y ventas. Venta, pago, movimientos, resultado idempotente y outbox se confirman juntos.
 - [Caja por cajero](docs/cash.md) con fondo inicial, cobro mixto, vuelto, entradas, retiros, arqueos y cierre. Una caja abierta por sucursal. La tarjeta y la transferencia se registran tras confirmación externa.
@@ -124,7 +125,7 @@ Durante una restauración no se muestran existencias parciales: productos, caja 
 
 ## Conversión de la base antigua
 
-El esquema SQLite nuevo está en versión 7, con 21 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
+El esquema SQLite nuevo está en versión 8, con 23 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
 
 El conversor exige una copia consolidada y una convención de stock confirmada. No se seleccionó una automáticamente ni se reemplazó la base original o la del cliente. `legacy-plan` genera un informe; `legacy-import` comprueba ese informe y publica una copia cifrada nueva con manifiesto y sobre de recuperación. Las ventas antiguas textuales se conservan como archivo, sin inventar líneas ni volver a descontar inventario.
 
@@ -165,9 +166,9 @@ Total Q90.00, vuelto Q10.00 y efectivo esperado Q140.00. Ver [conteo y cierre](d
 
 ## Límites y siguiente entrega
 
-LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan Firebase real, despliegue administrado, TLS/ACL/identidad de servicio, instalador, invitaciones, observabilidad/retención, copias/PITR y ensayos de recuperación operativa.
+LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan Firebase real, despliegue administrado, aceptación del servicio Windows y del instalador, invitaciones, observabilidad, copias/PITR de PostgreSQL y ensayos de recuperación operativa.
 
-La sincronización actual cubre altas de catálogo, ventas, descuentos, cobros, anulaciones, devoluciones, turnos, arqueos, compras, ajustes y archivo histórico convertido. Quedan pendientes la edición remota de precios, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. La reactivación de backups con ventas no enviadas requiere un procedimiento de conciliación todavía pendiente.
+La sincronización actual cubre altas de catálogo, ventas, descuentos, cobros, anulaciones, devoluciones, turnos, arqueos, compras, ajustes y archivo histórico convertido. Quedan pendientes la edición remota de precios, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. El proceso de recuperación compara los eventos antes de reenviar pendientes. Una venta nunca enviada y ausente de toda copia disponible no se puede reconstruir tras perder el disco.
 
 WPF compila desde Mac, pero todavía no incorpora login ni caja completa. Ejecución visual, DPAPI, instalación y hardware deben probarse en Windows. La referencia AddWindowsService no equivale a un servicio ya instalado ni genera un MSI.
 

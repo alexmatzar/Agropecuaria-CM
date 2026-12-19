@@ -5,6 +5,8 @@ using Agropecuaria.Application;
 using Agropecuaria.Infrastructure;
 
 var workspace = Environment.GetEnvironmentVariable("AGROPECUARIA_WORKSPACE") ?? Directory.GetCurrentDirectory();
+var service = args.Contains("--windows-service");
+if (service) workspace = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AgropecuariaCM");
 var data = Path.Combine(workspace, ".data");
 var keyPath = Path.Combine(data, "security", "keyring.json");
 var dbPath = Path.Combine(data, "local.secure.db");
@@ -16,6 +18,8 @@ string Arg(int index) => args.Length > index && !args[index].StartsWith("--", St
 byte[]? key = null;
 try
 {
+    if (service && (!OperatingSystem.IsWindows() || args.FirstOrDefault() is not ("backup" or "stage-restore")))
+        throw new ArgumentException("Modo de respaldo de servicio inválido.");
     switch (args.FirstOrDefault())
     {
         case "legacy-plan":
@@ -82,13 +86,29 @@ try
             KeyVault.Recover(Arg(1), Arg(2), Arg(3), master, dpapi, machineDpapi);
             Console.WriteLine("Nuevo sobre creado. No se modificaron la base ni el sobre original.");
             break;
+        case "verify-backup":
+            var verified = BackupArchive.Verify(Arg(1), Arg(2));
+            Console.WriteLine($"Respaldo verificado {verified.Id}, fecha UTC {verified.CreatedAtUtc:O}, pendientes {verified.Pending}.");
+            break;
+        case "stage-restore":
+            key = KeyVault.Unlock(keyPath, master);
+            var config = service ? Path.Combine(workspace, "service.json") : Path.Combine(data, "development.json");
+            using (var setup = JsonDocument.Parse(File.ReadAllText(config)))
+            {
+                var target = setup.RootElement.GetProperty("Installation").Deserialize<InstallationIdentity>()!;
+                var destination = new SqlitePosStore(dbPath, target, key);
+                destination.Initialize();
+                var progress = destination.StageRestore(Arg(1), Arg(2));
+                Console.WriteLine($"Copia preparada {progress.RecoveryId}. Pendientes {progress.OriginalPending}. Caja bloqueada hasta registro de Admin y conciliación.");
+            }
+            break;
         case "bootstrap-admin":
         case "backup":
         case "recover-admin":
             if (args[0] is "bootstrap-admin" or "recover-admin" && Environment.GetEnvironmentVariable("AGROPECUARIA_ALLOW_LEGACY_LOCAL_TESTS") != "true")
                 throw new InvalidOperationException("Comando de cuentas locales reservado a pruebas legacy. Las cuentas activas se administran en la autoridad de nube.");
             key = args[0] == "recover-admin" ? KeyVault.UnlockWithRecovery(keyPath, Arg(1)) : KeyVault.Unlock(keyPath, master);
-            using (var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(data, "development.json"))))
+            using (var settings = JsonDocument.Parse(File.ReadAllText(service ? Path.Combine(workspace, "service.json") : Path.Combine(data, "development.json"))))
             {
                 var identity = settings.RootElement.GetProperty("Installation").Deserialize<InstallationIdentity>()!;
                 if (args[0] is "bootstrap-admin" or "recover-admin")
@@ -102,26 +122,18 @@ try
                 }
                 else
                 {
-                    var destination = Path.GetFullPath(Arg(1));
-                    if (Directory.Exists(destination)) throw new IOException("La carpeta de respaldo ya existe.");
-                    Directory.CreateDirectory(destination);
-                    SqliteDatabase.Backup(dbPath, Path.Combine(destination, "local.secure.db"), key);
-                    KeyVault.ExportRecoveryEnvelope(keyPath, Path.Combine(destination, "recovery-envelope.json"));
-                    File.WriteAllText(Path.Combine(destination, "installation.json"), JsonSerializer.Serialize(identity));
-                    using var databaseFile = File.OpenRead(Path.Combine(destination, "local.secure.db"));
-                    File.WriteAllText(Path.Combine(destination, "manifest.json"), JsonSerializer.Serialize(new
-                    { Version = 1, CreatedAtUtc = DateTimeOffset.UtcNow, DatabaseSha256 = Convert.ToHexString(SHA256.HashData(databaseFile)) }));
+                    BackupArchive.Create(dbPath, keyPath, key, Arg(1), identity);
                     Console.WriteLine("Respaldo cifrado verificado. La clave de recuperación se guarda por separado.");
                 }
             }
             break;
         default:
-            Console.Error.WriteLine("Uso: enroll | init <recovery.key> [--windows-dpapi | --windows-machine-dpapi] | backup <carpeta-nueva> | recover <sobre> <recovery.key> <nuevo-sobre> [--windows-dpapi | --windows-machine-dpapi] | legacy-plan <copia.db> <informe.json> <convención> [selección-por-código.json] | legacy-import <copia.db> <carpeta-nueva> <informe.json>. Cuentas locales legacy: solo pruebas explícitas.");
+            Console.Error.WriteLine("Uso: enroll | init <recovery.key> [--windows-dpapi | --windows-machine-dpapi] | backup <carpeta-nueva> [--windows-service] | verify-backup <carpeta> <recovery.key> | stage-restore <carpeta> <recovery.key> [--windows-service] | recover <sobre> <recovery.key> <nuevo-sobre> [--windows-dpapi | --windows-machine-dpapi] | legacy-plan <copia.db> <informe.json> <convención> [selección-por-código.json] | legacy-import <copia.db> <carpeta-nueva> <informe.json>. Cuentas locales legacy: solo pruebas explícitas.");
             Environment.ExitCode = 2;
             break;
     }
 }
-catch (Exception ex) when (ex is ArgumentException or IOException or CryptographicException or InvalidOperationException or FormatException or JsonException or OverflowException or Microsoft.Data.Sqlite.SqliteException or Agropecuaria.Domain.RuleViolation or Agropecuaria.Domain.OperationConflict or CloudUnavailable or CloudIdentityRejected)
+catch (Exception ex) when (ex is ArgumentException or InvalidDataException or UnauthorizedAccessException or IOException or CryptographicException or InvalidOperationException or FormatException or JsonException or OverflowException or Microsoft.Data.Sqlite.SqliteException or Agropecuaria.Domain.RuleViolation or Agropecuaria.Domain.OperationConflict or CloudUnavailable or CloudIdentityRejected)
 {
     // Never include keys, passwords or database connection strings in CLI diagnostics.
     Console.Error.WriteLine(ex is CryptographicException or Microsoft.Data.Sqlite.SqliteException ? "No se pudo desbloquear o abrir la base: secreto incorrecto, archivo alterado o configuración inválida." : ex.Message);

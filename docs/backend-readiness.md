@@ -2,7 +2,7 @@
 
 Alcance del MVP. primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
 
-Se verifican 19 de 24 criterios funcionales y técnicos de esta lista (79,2 %). Es un conteo sin ponderación; no mide horas ni esfuerzo restante. Los pendientes incluyen tareas grandes y requisitos de producción.
+Se verifican 20 de 24 criterios funcionales y técnicos de esta lista (83,3 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
 
 | # | Criterio | Estado |
 |---|---|---|
@@ -26,7 +26,7 @@ Se verifican 19 de 24 criterios funcionales y técnicos de esta lista (79,2 %). 
 | 18 | Imágenes con almacenamiento y sincronización | Pendiente |
 | 19 | Servicio Windows con TLS, ACL e identidad validados | Implementado en Staging; pendiente aceptación final |
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
-| 21 | Conciliación/activación de backups con ventas no enviadas | Pendiente |
+| 21 | [Respaldos automáticos y recuperación de ventas no enviadas](disaster-recovery.md) | Implementado con pruebas de reintentos, acuses perdidos, reanudación y conciliación |
 | 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
 | 23 | [Pagos y caja](cash.md), [descuentos, anulaciones y devoluciones](sale-adjustments.md) | Implementado con límites por cajero, permisos, reembolsos por medio de pago y réplica |
 | 24 | Instalación/actualización y aceptación en Windows limpio | Pendiente |

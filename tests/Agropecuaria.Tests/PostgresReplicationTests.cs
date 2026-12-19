@@ -45,9 +45,68 @@ public sealed class PostgresReplicationTests : IDisposable
         return source.ReadPending(100).ToList();
     }
     [Fact]
+    public void ReplacementFencesTheOldWriterAndReconcilesLostAndMissingSalesExactlyByEvent()
+    {
+        var file = Path.Combine(path, "original.db");
+        var ring = Path.Combine(path, "keyring.json");
+        var recovery = Path.Combine(path, "recovery.key");
+        var folder = Path.Combine(path, "archive");
+        var key = KeyVault.Create(ring, recovery, "Test only recovery phrase 93892!");
+        var old = new SqlitePosStore(file, identity, key);
+        old.Initialize();
+        var registration = Register();
+        old.EnrollDevice(registration);
+        var writer = Actor(registration);
+        var admin = CashFixture.Login(old, identity, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        var product = old.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5, [new("Pound", 500)]));
+        var shift = old.OpenShift(new(Guid.NewGuid(), 5000), admin);
+        foreach (var e in old.ReadPending(10)) cloud.Accept(writer, e);
+        old.ApplyPage(cloud.Pull(writer, 0, 100));
+        var first = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 18)], shift.OperationId, new(10000));
+        var second = new CreateSaleRequest(Guid.NewGuid(), [new(product.Id, "Pound", 2)], shift.OperationId, new(1000));
+        var receipt = old.CompleteSale(first, admin);
+        var nextReceipt = old.CompleteSale(second, admin);
+        var pending = old.ReadPending(10);
+        BackupArchive.Create(file, ring, key, folder, identity);
+        cloud.Accept(writer, pending[0]); // Committed after the copy, receipt lost.
+        var next = identity with { DeviceId = Guid.NewGuid() };
+        var target = Local("second", next);
+        var info = target.StageRestore(folder, recovery);
+        var request = target.PrepareEnrollment(true, true, info.RecoveryId);
+        Assert.Throws<OperationConflict>(() => cloud.Register(owner, request with
+            { Recovery = request.Recovery! with { BaseHash = new string('0', 64) } }));
+        Assert.NotNull(Actor(registration));
+        var registered = cloud.Register(owner, request);
+        Assert.Equal(registered, cloud.Register(owner, request));
+        Assert.Null(Actor(registration));
+        Assert.Throws<AccessDenied>(() => cloud.Accept(writer, pending[1]));
+        Assert.Throws<OperationConflict>(() => cloud.Register(owner, request with { DeviceId = Guid.NewGuid() }));
+        target.EnrollDevice(registered);
+        var current = Actor(registered);
+        target.ApplyPage(cloud.Pull(current, target.CloudCursor(), 100));
+        Assert.False(target.IsReady());
+        var resend = Assert.Single(target.ReadPending(10));
+        Assert.Equal(pending[1] with { Sequence = 1, DeviceId = next.DeviceId }, resend);
+        cloud.Accept(current, resend);
+        cloud.Accept(current, resend);
+        target.ApplyPage(cloud.Pull(current, target.CloudCursor(), 100));
+        Assert.True(target.IsReady());
+        Assert.Equal(new RecoveryProgress(info.RecoveryId, "Complete", 2, 1, 1, 0), target.RecoveryStatus());
+        var actor = CashFixture.Login(target, next, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        Assert.Equal(receipt, target.CompleteSale(first, actor));
+        Assert.Equal(nextReceipt, target.CompleteSale(second, actor));
+        Assert.Equal(15000, Assert.Single(target.CashHistory(actor).Shifts).ExpectedMinor);
+        Assert.Equal(480_000_000, Assert.Single(target.ListProducts()).StockBase);
+        Assert.Equal(480_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
+        Assert.Equal(2, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));
+        Assert.Equal(4, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
+        CryptographicOperations.ZeroMemory(key);
+    }
+
+    [Fact]
     public void MigrationsAreTransactionalRepeatableAndDetectAlteredHistory()
     {
-        directory.Initialize(); Assert.Equal(6, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        directory.Initialize(); Assert.Equal(7, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
         using (var connection = database.Open())
         using (var command = new NpgsqlCommand("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1", connection)) command.ExecuteNonQuery();
         Assert.Throws<InvalidOperationException>(directory.Initialize);

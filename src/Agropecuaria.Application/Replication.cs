@@ -9,7 +9,7 @@ public interface IReplicationStore
     bool HasBusinessData();
     bool EnrollmentPending();
     bool IsReady();
-    RegisterDeviceRequest PrepareEnrollment(bool canWrite, bool replaceWriter);
+    RegisterDeviceRequest PrepareEnrollment(bool canWrite, bool replaceWriter, Guid? recoveryId = null);
     void EnrollDevice(RegisteredDevice device);
     void SuspendWrites();
     long CloudCursor();

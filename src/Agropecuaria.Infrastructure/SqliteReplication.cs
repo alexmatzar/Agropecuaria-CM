@@ -51,10 +51,11 @@ public sealed partial class SqlitePosStore : IReplicationStore
     { using var connection = Open(); return (long)Scalar(connection, null, "SELECT registration_pending FROM replication_state WHERE singleton=1")! == 1; }
     public bool IsReady()
     { using var connection = Open(); return (long)Scalar(connection, null, "SELECT ready FROM replication_state WHERE singleton=1")! == 1; }
-    public RegisterDeviceRequest PrepareEnrollment(bool canWrite, bool replaceWriter)
+    public RegisterDeviceRequest PrepareEnrollment(bool canWrite, bool replaceWriter, Guid? recoveryId = null)
     {
         if (replaceWriter && !canWrite) throw new RuleViolation("Reemplazo inválido.");
         using var connection = Open(); using var transaction = connection.BeginTransaction();
+        var recovery = RecoveryForRegistration(connection, transaction, canWrite, replaceWriter, recoveryId);
         string? secret; long pending, savedWrite, savedReplace;
         using (var command = Command(connection, transaction, "SELECT credential,registration_pending,can_write,replace_writer FROM replication_state WHERE singleton=1"))
         using (var reader = command.ExecuteReader())
@@ -65,7 +66,7 @@ public sealed partial class SqlitePosStore : IReplicationStore
         secret ??= Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         Execute(connection, transaction, "UPDATE replication_state SET credential=$secret,can_write=$write,ready=0,registration_pending=1,replace_writer=$replace WHERE singleton=1",
             ("$secret", secret), ("$write", canWrite ? 1 : 0), ("$replace", replaceWriter ? 1 : 0));
-        var request = new RegisterDeviceRequest(identity.DeviceId, canWrite, replaceWriter, HasBusinessData(connection, transaction), secret);
+        var request = new RegisterDeviceRequest(identity.DeviceId, canWrite, replaceWriter, HasBusinessData(connection, transaction), secret, recovery);
         transaction.Commit(); return request;
     }
     public bool HasBusinessData()
@@ -86,10 +87,18 @@ public sealed partial class SqlitePosStore : IReplicationStore
         var existing = Scalar(connection, transaction, "SELECT credential FROM replication_state WHERE singleton=1") as string;
         if (existing != null && (existing != device.Secret || (long)Scalar(connection, transaction, "SELECT registration_pending FROM replication_state WHERE singleton=1")! != 1))
             throw new OperationConflict("Esta instalación ya tiene una credencial diferente o un registro completado.");
-        if (device.HeadCursor > 0 && HasBusinessData(connection, transaction))
+        var recovery = RecoveryForRegistration(connection, transaction, device.CanWrite, true, device.RecoveryId);
+        if (recovery != null)
+        {
+            if (existing == null || device.HeadCursor < recovery.BaseCursor)
+                throw new OperationConflict("Falta confirmar el registro de recuperación.");
+            Execute(connection, transaction, "UPDATE recovery_state SET stage='Comparing',registration_head=$head WHERE singleton=1",
+                ("$head", device.HeadCursor));
+        }
+        if (recovery == null && device.HeadCursor > 0 && HasBusinessData(connection, transaction))
             throw new OperationConflict("No se mezcla la réplica cloud con datos de otra instalación.");
         Execute(connection, transaction, "UPDATE replication_state SET credential=$secret,can_write=$write,ready=$ready,registration_pending=0 WHERE singleton=1",
-            ("$secret", device.Secret), ("$write", device.CanWrite ? 1 : 0), ("$ready", device.HeadCursor == 0 ? 1 : 0));
+            ("$secret", device.Secret), ("$write", device.CanWrite ? 1 : 0), ("$ready", recovery == null && device.HeadCursor == 0 ? 1 : 0));
         transaction.Commit();
     }
     public long CloudCursor()
@@ -113,6 +122,12 @@ public sealed partial class SqlitePosStore : IReplicationStore
                     ("$cursor", c.Cursor), ("$id", c.Envelope.EventId.ToString())), Convert.ToHexString(BusinessEvents.Hash(c.Envelope))))) throw new ReplicationRejected();
             return;
         }
+        var recovery = ReadRecovery(connection, transaction);
+        // The old writer is fenced. Until comparison finishes no new event may appear or disappear.
+        if (recovery is { Stage: "Comparing" } && page.HeadCursor != recovery.RegistrationHead ||
+            recovery is { Stage: "Uploading" } && (page.HeadCursor < recovery.RegistrationHead ||
+                page.HeadCursor - recovery.RegistrationHead > recovery.Queued))
+            throw new ReplicationRejected();
         foreach (var change in page.Changes)
         {
             if (change == null || change.Cursor != checked(cursor + 1)) throw new ReplicationRejected();
@@ -121,7 +136,14 @@ public sealed partial class SqlitePosStore : IReplicationStore
             if (envelope.TenantId != identity.TenantId || envelope.StoreId != identity.StoreId) throw new ReplicationRejected();
             var hash = Convert.ToHexString(BusinessEvents.Hash(envelope));
             var local = LocalEnvelope(connection, transaction, envelope.EventId);
-            if (local != null)
+            if (recovery is { Stage: "Uploading" } && (local == null || local.Sequence != change.Cursor - recovery.RegistrationHead))
+                throw new ReplicationRejected();
+            if (recovery is { Stage: "Comparing" } && recovery.HasCandidate)
+            {
+                MatchCandidate(connection, transaction, recovery, envelope, hash);
+                recovery = recovery with { Matched = recovery.Matched + 1 };
+            }
+            else if (local != null)
             {
                 if (Convert.ToHexString(BusinessEvents.Hash(local)) != hash) throw new ReplicationRejected();
                 // This feed is a persisted server receipt, including the exact original envelope.
@@ -153,8 +175,9 @@ public sealed partial class SqlitePosStore : IReplicationStore
                 ("$cursor", change.Cursor), ("$id", envelope.EventId.ToString()), ("$hash", hash));
             cursor = change.Cursor;
         }
-        Execute(connection, transaction, "UPDATE replication_state SET cloud_cursor=$cursor,ready=CASE WHEN $cursor=$head THEN 1 ELSE ready END WHERE singleton=1",
-            ("$cursor", cursor), ("$head", page.HeadCursor));
+        var ready = FinishPage(connection, transaction, recovery, cursor == page.HeadCursor);
+        Execute(connection, transaction, "UPDATE replication_state SET cloud_cursor=$cursor,ready=CASE WHEN $ready=1 THEN 1 ELSE ready END WHERE singleton=1",
+            ("$cursor", cursor), ("$ready", ready ? 1 : 0));
         transaction.Commit();
     }
     private SyncEnvelope? LocalEnvelope(SqliteConnection connection, SqliteTransaction transaction, Guid id)

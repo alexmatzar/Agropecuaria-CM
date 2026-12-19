@@ -66,7 +66,7 @@ public sealed class InventoryTests : IDisposable
         using (var cmd = db.CreateCommand())
         {
             cmd.CommandText = """
-                ALTER TABLE operators DROP COLUMN max_discount_bps; DROP TABLE sale_adjustments; ALTER TABLE sales DROP COLUMN discount_json; ALTER TABLE sales DROP COLUMN discount_minor; DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; PRAGMA user_version=4;
+                ALTER TABLE operators DROP COLUMN max_discount_bps; DROP TABLE recovery_events; DROP TABLE recovery_state; DROP TABLE sale_adjustments; ALTER TABLE sales DROP COLUMN discount_json; ALTER TABLE sales DROP COLUMN discount_minor; DROP TABLE cash_entries; DROP TABLE cash_shifts; DROP TABLE inventory_documents; PRAGMA user_version=4;
                 INSERT INTO sales(id,total_minor,currency,recorded_at) VALUES($sale,9000,'GTQ',$time);
                 UPDATE products SET stock_base=482000000 WHERE id=$feed;
                 INSERT INTO outbox(event_id,kind,payload,created_at) VALUES($op,'SaleCompleted',$payload,$time);

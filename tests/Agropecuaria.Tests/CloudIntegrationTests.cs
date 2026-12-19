@@ -9,6 +9,61 @@ namespace Agropecuaria.Tests;
 public sealed class CloudIntegrationTests
 {
     [Fact]
+    public async Task OfflineBackupRecoversInANewProcessAfterTheOriginalTerminalIsLost()
+    {
+        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        await demo.BootstrapAsync();
+        demo.StartAuthority();
+        var product = new CreateProductRequest(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5, [new("Pound", 500)]);
+        var shift = new OpenShiftRequest(Guid.NewGuid(), 5000);
+        var sale = new CreateSaleRequest(Guid.NewGuid(), [new(product.ProductId, "Pound", 18)], shift.OperationId, new(10000));
+        SaleResult receipt;
+        string original;
+        using (var source = demo.StartTerminal(commercial: true))
+        {
+            original = source.Workspace;
+            var client = source.Http;
+            await demo.ReadyAsync(client);
+            await FirebaseIntegrationTests.Login(client, demo.Email, demo.Password);
+            (await client.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("api/products", product)).EnsureSuccessStatusCode();
+            await Synchronized(client);
+            demo.StopAuthority();
+            (await client.PostAsJsonAsync("api/cash/open", shift)).EnsureSuccessStatusCode();
+            using var response = await client.PostAsJsonAsync("api/sales", sale);
+            response.EnsureSuccessStatusCode();
+            receipt = (await response.Content.ReadFromJsonAsync<SaleResult>())!;
+            using var copy = await client.PostAsync("api/admin/backups", null);
+            copy.EnsureSuccessStatusCode();
+            var status = await client.GetFromJsonAsync<BackupStatus>("api/admin/backups/status");
+            Assert.Equal(2, status!.PendingAtBackup);
+        }
+
+        using var replacement = await demo.RestoreNewTerminalAsync(original);
+        var http = replacement.Http;
+        demo.StartAuthority();
+        await demo.WaitForAuthorityAsync();
+        await demo.ReadyAsync(http);
+        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        Assert.Equal(HttpStatusCode.Conflict, (await http.GetAsync("api/products")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, true))).StatusCode);
+        var staged = (await http.GetFromJsonAsync<RecoveryResponse>("api/admin/recovery"))!.Recovery!;
+        Assert.Equal("AwaitingAdmin", staged.Stage);
+        Assert.Equal(2, staged.OriginalPending);
+        var request = new EnrollSyncRequest(true, true, staged.RecoveryId);
+        (await http.PostAsJsonAsync("api/admin/sync/enroll", request)).EnsureSuccessStatusCode();
+        await AutomaticallySynchronized(http);
+        var completed = (await http.GetFromJsonAsync<RecoveryResponse>("api/admin/recovery"))!.Recovery!;
+        Assert.Equal(new RecoveryProgress(staged.RecoveryId, "Complete", 2, 0, 2, 0), completed);
+        using var retry = await http.PostAsJsonAsync("api/sales", sale);
+        retry.EnsureSuccessStatusCode();
+        Assert.Equal(receipt, await retry.Content.ReadFromJsonAsync<SaleResult>());
+        Assert.Equal(receipt, Assert.Single((await http.GetFromJsonAsync<List<SaleResult>>("api/sales"))!));
+        Assert.Equal(482_000_000, Assert.Single((await http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
+        Assert.Equal(14000, Assert.Single((await http.GetFromJsonAsync<CashHistory>("api/cash/shifts"))!.Shifts).ExpectedMinor);
+    }
+
+    [Fact]
     public async Task RealFirebasePostgresAndLocalHttpRecoverOfflineSalesIntoFreshTerminal()
     {
         using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);

@@ -142,6 +142,11 @@ else
     builder.Services.AddSingleton<ISyncTransport>(new HttpSyncTransport(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, endpoint, builder.Configuration["Sync:AccessToken"]));
 builder.Services.AddSingleton<SyncCoordinator>();
 builder.Services.AddHostedService<SyncWorker>();
+var backups = new AutomaticBackups(dataDirectory, identity, databaseKey, new(
+    builder.Configuration.GetValue("Backup:IntervalMinutes", 5), builder.Configuration.GetValue("Backup:Keep", 24),
+    builder.Configuration["Backup:MirrorDirectory"], builder.Configuration.GetValue("Backup:Enabled", true)));
+builder.Services.AddSingleton(backups);
+builder.Services.AddHostedService<BackupWorker>();
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(() => CryptographicOperations.ZeroMemory(databaseKey));
@@ -185,15 +190,24 @@ var admin = app.MapGroup("/api/admin").RequireAuthorization("Admin");
 admin.MapPost("/inventory", (InventoryRequest request, HttpContext context, IPosStore pos) =>
     Results.Ok(pos.RecordInventory(request, Actor(context))));
 admin.MapGet("/inventory", (HttpContext context, IPosStore pos) => Results.Ok(pos.ListInventory(Actor(context))));
+admin.MapGet("/backups/status", () => Results.Ok(backups.Status));
+admin.MapPost("/backups", async (CancellationToken ct) =>
+{
+    var status = await backups.RunOnceAsync(true, ct);
+    return Results.Json(status, statusCode: status.ErrorCode == null ? 200 : 503);
+});
+admin.MapGet("/recovery", () => Results.Ok(new RecoveryResponse(store.RecoveryStatus())));
 admin.MapPost("/sync/run", async (SyncCoordinator sync, CancellationToken ct) =>
 { await sync.RunOnceAsync(ct); return Results.Ok(sync.Status); });
 admin.MapPost("/sync/enroll", async (EnrollSyncRequest request, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
 {
     if (legacyIdentity || !commercialSync) throw new RuleViolation("El registro requiere identidad Firebase y Sync:Mode=Cloud.");
-    var registration = store.PrepareEnrollment(request.CanWrite, request.ReplaceWriter);
+    if (request.RecoveryId.HasValue && !syncEnabled)
+        throw new OperationConflict("Configure la sincronización comercial antes de iniciar la recuperación.");
+    var registration = store.PrepareEnrollment(request.CanWrite, request.ReplaceWriter, request.RecoveryId);
     var device = await cloud.RegisterDeviceAsync(Token(context), registration, ct);
     store.EnrollDevice(device);
-    return Results.Ok(new { Enrolled = true, device.CanWrite, Restoring = device.HeadCursor > 0 });
+    return Results.Ok(new { Enrolled = true, device.CanWrite, Restoring = !store.IsReady() });
 });
 admin.MapGet("/users", async (HttpContext context, IOperatorAccounts accounts, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(legacyIdentity ? accounts.ListUsers(Actor(context)) : await cloud.ListUsersAsync(Token(context), ct)));

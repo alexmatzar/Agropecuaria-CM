@@ -22,6 +22,14 @@ try {
     try { Invoke-RestMethod 'http://127.0.0.1:5187/health' -TimeoutSec 3; throw 'HTTP permitido' } catch { if($_.Exception.Message -eq 'HTTP permitido') { throw } }
     $db=Join-Path $root '.data/local.secure.db'
     if(-not (Test-Path $db) -or -not (Test-Path $recovery) -or (Test-Path (Join-Path $root '.data/security/pending-recovery.key'))) { throw 'Aprovisionamiento cifrado/recuperacion incompleto.' }
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $backup=Get-ChildItem -Path (Join-Path $root '.data/backups') -Directory -Filter 'pos-*' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $backup) { Start-Sleep -Milliseconds 250 }
+    } while (-not $backup -and [DateTime]::UtcNow -lt $deadline)
+    if (-not $backup) { throw 'No se genero el respaldo automatico del servicio.' }
+    & (Join-Path $env:ProgramFiles 'Agropecuaria CM Backend/security/Agropecuaria.Security.Cli.exe') verify-backup $backup.FullName $recovery
+    if ($LASTEXITCODE -ne 0) { throw 'El respaldo automatico no es recuperable.' }
     $acl=Get-Acl (Join-Path $root '.data')
     $allowed=@('S-1-5-18','S-1-5-32-544',([Security.Principal.NTAccount]'NT SERVICE\Agropecuaria.LocalApi').Translate([Security.Principal.SecurityIdentifier]).Value)
     if(-not $acl.AreAccessRulesProtected) { throw 'Herencia de ACL abierta.' }
@@ -41,7 +49,7 @@ try {
     Start-Service Agropecuaria.LocalApi
     Start-Sleep -Seconds 3
     $null=Invoke-RestMethod 'https://127.0.0.1:5187/health'
-    Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + recuperacion + reinicio: OK'
+    Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + respaldo + recuperacion + reinicio: OK'
 } catch {
     Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -in @('.NET Runtime','Agropecuaria.LocalApi','Application Error') } | Select-Object -First 10 TimeCreated,ProviderName,Message | Format-List | Out-Host

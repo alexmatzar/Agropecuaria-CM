@@ -72,12 +72,18 @@ public static class KeyVault
         finally { CryptographicOperations.ZeroMemory(recovery); }
     }
 
-    public static void ExportRecoveryEnvelope(string envelopePath, string destinationPath)
+    // Keep only the recovery slot paired with the running installation, even if the file later changes.
+    internal static KeyEnvelope RecoveryOnly(string path) => Read(path) with
+        { Protection = "RecoveryOnly", Salt = null, Iterations = Iterations, Local = null, Dpapi = null };
+
+    public static void ExportRecoveryEnvelope(string envelopePath, string destinationPath) =>
+        ExportRecoveryEnvelope(RecoveryOnly(envelopePath), destinationPath);
+
+    internal static void ExportRecoveryEnvelope(KeyEnvelope envelope, string destinationPath)
     {
-        var envelope = Read(envelopePath);
-        // A backup never needs the host-specific local protection slot.
-        WritePrivate(destinationPath, JsonSerializer.SerializeToUtf8Bytes(envelope with
-        { Protection = "RecoveryOnly", Salt = null, Iterations = Iterations, Local = null, Dpapi = null }));
+        if (envelope.Protection != "RecoveryOnly" || envelope.Local != null || envelope.Dpapi != null || envelope.Recovery == null)
+            throw new CryptographicException("Sobre de recuperación inválido.");
+        WritePrivate(destinationPath, JsonSerializer.SerializeToUtf8Bytes(envelope));
     }
 
     private static KeyEnvelope BuildLocal(Guid id, byte[] key, byte[] recovery, string? passphrase, bool windowsDpapi, bool windowsMachineDpapi)

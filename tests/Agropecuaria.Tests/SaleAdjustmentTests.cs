@@ -238,7 +238,7 @@ public sealed class SaleAdjustmentTests : IDisposable
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                DROP TABLE sale_adjustments;
+                DROP TABLE recovery_events; DROP TABLE recovery_state; DROP TABLE sale_adjustments;
                 ALTER TABLE operators DROP COLUMN max_discount_bps;
                 ALTER TABLE sales DROP COLUMN discount_json;
                 ALTER TABLE sales DROP COLUMN discount_minor;
