@@ -27,16 +27,20 @@ function Read-Package([string]$Path,[string]$Pin) {
     foreach ($key in @('ProductName','UpgradeCode','ProductVersion','ProductCode')) {
         $sql = 'SELECT `Value` FROM `Property` WHERE `Property` = ''{0}''' -f $key
         $view = $db.OpenView($sql)
-        $view.Execute()
+        [void]$view.Execute()
         $row = $view.Fetch()
         $properties[$key] = $row.StringData(1)
-        $view.Close()
+        [void]$view.Close()
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($row)
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
     }
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
     if ($properties.ProductName -ne 'Agropecuaria CM Backend Staging' -or
         [Guid]$properties.UpgradeCode -ne [Guid]$upgradeCode -or
         $properties.ProductVersion -notmatch '^\d+\.\d+\.\d+$' -or
         $properties.ProductCode -notmatch '^\{[A-F0-9-]{36}\}$') { throw 'El paquete no corresponde al backend Staging.' }
-    return [pscustomobject]@{ Version=$properties.ProductVersion; Code=$properties.ProductCode; Hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash }
+    return [pscustomobject]@{ File=[IO.Path]::GetFileName($Path); Version=$properties.ProductVersion; Code=$properties.ProductCode; Hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash }
 }
 
 function Cache-Package([string]$Source,[string]$Pin) {
@@ -52,7 +56,7 @@ function Cache-Package([string]$Source,[string]$Pin) {
     Set-AdminOwner $path
     try { $item = Read-Package $path $Pin }
     catch { [IO.File]::Delete($path); throw }
-    $item | Add-Member -NotePropertyName File -NotePropertyValue $file
+    if ($null -eq $item -or $item -is [array] -or $item.File -ne $file) { throw 'Metadatos MSI ambiguos.' }
     return $item
 }
 
