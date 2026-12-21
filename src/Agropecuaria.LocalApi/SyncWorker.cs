@@ -2,10 +2,11 @@ using Agropecuaria.Application;
 
 namespace Agropecuaria.LocalApi;
 
-public sealed class SyncWorker(SyncCoordinator coordinator, ILogger<SyncWorker> logger) : BackgroundService
+public sealed class SyncWorker(ServiceGate gate, SyncCoordinator coordinator, ILogger<SyncWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await gate.WaitAsync(stoppingToken);
         var failures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {

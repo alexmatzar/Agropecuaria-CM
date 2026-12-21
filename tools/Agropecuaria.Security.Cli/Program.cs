@@ -18,7 +18,7 @@ string Arg(int index) => args.Length > index && !args[index].StartsWith("--", St
 byte[]? key = null;
 try
 {
-    if (service && (!OperatingSystem.IsWindows() || args.FirstOrDefault() is not ("backup" or "stage-restore")))
+    if (service && (!OperatingSystem.IsWindows() || args.FirstOrDefault() is not ("backup" or "stage-restore" or "provision-service" or "check-service")))
         throw new ArgumentException("Modo de respaldo de servicio inválido.");
     switch (args.FirstOrDefault())
     {
@@ -75,6 +75,27 @@ try
                 Console.WriteLine("Equipo vinculado a una sucursal autorizada. No se guardó la contraseña ni se descargaron datos de negocio.");
             }
             break;
+        case "provision-service":
+        case "check-service":
+            if (!service) throw new ArgumentException("Se requiere --windows-service.");
+            using (var setup = JsonDocument.Parse(File.ReadAllText(Path.Combine(workspace, "service.json"))))
+            {
+                var target = setup.RootElement.GetProperty("Installation").Deserialize<InstallationIdentity>()!;
+                if (args[0] == "provision-service")
+                {
+                    if (File.Exists(dbPath) || File.Exists(keyPath) || File.Exists(dbPath + "-wal") || File.Exists(dbPath + "-shm"))
+                        throw new IOException("La instalación ya contiene archivos de datos.");
+                    key = KeyVault.Create(keyPath, Path.Combine(data, "security", "pending-recovery.key"), null, windowsMachineDpapi: true);
+                    new SqlitePosStore(dbPath, target, key).Initialize();
+                }
+                else
+                {
+                    key = KeyVault.Unlock(keyPath, null);
+                    var state = new SqlitePosStore(dbPath, target, key, existingOnly: true).InspectForUpdate();
+                    Console.WriteLine(JsonSerializer.Serialize(state));
+                }
+            }
+            break;
         case "init":
             if (!Arg(1).EndsWith(".key", StringComparison.OrdinalIgnoreCase) && !Arg(1).EndsWith(".recovery-key", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Use extensión .key o .recovery-key para el material de recuperación.");
@@ -96,7 +117,7 @@ try
             using (var setup = JsonDocument.Parse(File.ReadAllText(config)))
             {
                 var target = setup.RootElement.GetProperty("Installation").Deserialize<InstallationIdentity>()!;
-                var destination = new SqlitePosStore(dbPath, target, key);
+                var destination = new SqlitePosStore(dbPath, target, key, existingOnly: service);
                 destination.Initialize();
                 var progress = destination.StageRestore(Arg(1), Arg(2));
                 Console.WriteLine($"Copia preparada {progress.RecoveryId}. Pendientes {progress.OriginalPending}. Caja bloqueada hasta registro de Admin y conciliación.");

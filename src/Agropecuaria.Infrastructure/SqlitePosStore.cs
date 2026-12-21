@@ -12,12 +12,13 @@ namespace Agropecuaria.Infrastructure;
 
 // Null keys are reserved for legacy/unit fixtures. LocalApi always supplies a key.
 public sealed partial class SqlitePosStore(string databasePath, InstallationIdentity identity,
-    byte[]? databaseKey = null, TimeProvider? timeProvider = null) : IPosStore, IOutbox, IOperatorAccounts, ICloudSessionCache
+    byte[]? databaseKey = null, TimeProvider? timeProvider = null, bool existingOnly = false) : IPosStore, IOutbox, IOperatorAccounts, ICloudSessionCache
 {
-    private SqliteConnection Open() => SqliteDatabase.Open(databasePath, databaseKey);
+    private SqliteConnection Open() => SqliteDatabase.Open(databasePath, databaseKey, existingOnly: existingOnly);
 
     public void Initialize()
     {
+        if (existingOnly) { RequireExistingInstallation(); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
         using var connection = Open();
         using (var pragma = connection.CreateCommand())
@@ -27,7 +28,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         }
         using var transaction = connection.BeginTransaction();
         var version = Convert.ToInt32(Scalar(connection, transaction, "PRAGMA user_version;"), CultureInfo.InvariantCulture);
-        if (version > 9) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
+        if (version > SchemaVersion) throw new InvalidOperationException("Esquema más reciente que esta aplicación.");
         if (version == 0)
         {
             Execute(connection, transaction, """

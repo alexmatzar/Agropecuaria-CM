@@ -3,10 +3,11 @@ using Agropecuaria.Application;
 namespace Agropecuaria.LocalApi;
 
 public sealed record IdentityMode(bool LegacyDevelopment);
-public sealed class CloudSessionWorker(CloudOperatorService cloud, IdentityMode mode, ILogger<CloudSessionWorker> logger) : BackgroundService
+public sealed class CloudSessionWorker(ServiceGate gate, CloudOperatorService cloud, IdentityMode mode, ILogger<CloudSessionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await gate.WaitAsync(stoppingToken);
         if (mode.LegacyDevelopment) return;
         while (!stoppingToken.IsCancellationRequested)
         {

@@ -5,12 +5,12 @@ namespace Agropecuaria.Infrastructure;
 
 public static class SqliteDatabase
 {
-    public static SqliteConnection Open(string path, byte[]? key = null, bool readOnly = false)
+    public static SqliteConnection Open(string path, byte[]? key = null, bool readOnly = false, bool existingOnly = false)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(path), Pooling = false, DefaultTimeout = 10,
-            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate
+            Mode = readOnly ? SqliteOpenMode.ReadOnly : existingOnly ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate
         }.ToString());
         try
         {

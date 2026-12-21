@@ -21,4 +21,4 @@ try {
 } finally { $stream.Dispose() }
 if ((Get-FileHash $source).Hash -ne (Get-FileHash $full).Hash) { throw 'No se elimina el original: exportacion no verificada.' }
 Remove-Item $source
-Write-Output 'Clave exportada. Trasladela a custodia externa segura junto con los backups cifrados y su sobre.'
+Write-Output 'Clave exportada. Trasladela a custodia externa segura separada de los respaldos y de sus sobres.'

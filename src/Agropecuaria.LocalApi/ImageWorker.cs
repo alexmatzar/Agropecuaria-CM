@@ -4,7 +4,7 @@ using Agropecuaria.Infrastructure;
 
 namespace Agropecuaria.LocalApi;
 
-public sealed class ImageWorker(SqlitePosStore store, IImageTransport transport, ILogger<ImageWorker> log) : BackgroundService
+public sealed class ImageWorker(ServiceGate gate, SqlitePosStore store, IImageTransport transport, ILogger<ImageWorker> log) : BackgroundService
 {
     private volatile string state = "NotConfigured";
     public ImageTransferStatus Status
@@ -19,6 +19,7 @@ public sealed class ImageWorker(SqlitePosStore store, IImageTransport transport,
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await gate.WaitAsync(stoppingToken);
         var failures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {

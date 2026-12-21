@@ -1,6 +1,5 @@
 using System.Net;
 using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -46,24 +45,30 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = [.. args.Where(arg => arg != "--windows-service"), "--hostBuilder:reloadConfigOnChange=false"], ContentRootPath = AppContext.BaseDirectory
 });
-if (!builder.Environment.IsDevelopment() && !(serviceMode && builder.Environment.IsStaging()))
+if (serviceMode ? !builder.Environment.IsStaging() : !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("Production bloqueado. Use Development o servicio Windows Staging solo con datos ficticios.");
-builder.Configuration.AddJsonFile(settingsPath, optional: false, reloadOnChange: false).AddEnvironmentVariables();
+if (serviceMode && OperatingSystem.IsWindows()) WindowsProtection.VerifyInstallation(workspace);
+builder.Configuration.AddJsonFile(settingsPath, optional: false, reloadOnChange: false);
+if (!serviceMode) builder.Configuration.AddEnvironmentVariables();
+var gate = new ServiceGate(serviceMode ? Path.Combine(workspace, "maintenance.flag") : null);
+builder.Services.AddSingleton(gate);
+using var tls = serviceMode ? new LocalCertificates(settingsPath) : null;
+var port = builder.Configuration.GetValue<int>("LocalApi:Port", 5187);
+if (serviceMode && port != 5187) throw new InvalidOperationException("Puerto local no permitido.");
 if (serviceMode && builder.Configuration.GetSection("Kestrel:Endpoints").Exists())
     throw new InvalidOperationException("No se admiten listeners adicionales en el servicio local.");
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Listen(IPAddress.Loopback, builder.Configuration.GetValue<int>("LocalApi:Port", 5187), listen =>
+    options.Listen(IPAddress.Loopback, port, listen =>
     {
         if (serviceMode)
         {
-            using var certificates = new X509Store(StoreName.My, StoreLocation.LocalMachine);
-            certificates.Open(OpenFlags.ReadOnly);
-            var thumbprint = builder.Configuration["LocalApi:CertificateThumbprint"] ?? throw new InvalidOperationException("Falta certificado local.");
-            var matches = certificates.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
-            if (matches.Count != 1 || !matches[0].HasPrivateKey || matches[0].NotAfter.ToUniversalTime() <= DateTime.UtcNow || matches[0].NotBefore.ToUniversalTime() > DateTime.UtcNow)
-                throw new InvalidOperationException("Certificado HTTPS local inválido o caducado.");
-            listen.UseHttps(matches[0], https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
+            listen.UseHttps(tls!.Current(), https =>
+            {
+                https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+                https.OnAuthenticate = (_, options) => options.AllowTlsResume = false;
+                https.ServerCertificateSelector = (_, _) => tls.Current();
+            });
         }
     });
     options.AddServerHeader = false;
@@ -78,17 +83,11 @@ var identity = builder.Configuration.GetSection("Installation").Get<Installation
 if (identity.TenantId == Guid.Empty || identity.StoreId == Guid.Empty || identity.DeviceId == Guid.Empty || identity.Currency != "GTQ")
     throw new InvalidOperationException("Identidad o moneda inválida para este piloto.");
 var keyPath = Path.Combine(dataDirectory, "security", "keyring.json");
-if (serviceMode && !File.Exists(keyPath))
-{
-    if (File.Exists(Path.Combine(dataDirectory, "local.secure.db"))) throw new InvalidOperationException("Base existente sin sobre; recuperación explícita requerida.");
-    var createdKey = KeyVault.Create(keyPath, Path.Combine(dataDirectory, "security", "pending-recovery.key"), null, windowsMachineDpapi: true);
-    CryptographicOperations.ZeroMemory(createdKey);
-}
 if (serviceMode && JsonSerializer.Deserialize<KeyEnvelope>(File.ReadAllText(keyPath))?.Protection != "WindowsDpapiLocalMachine")
     throw new InvalidOperationException("El servicio requiere un sobre DPAPI de máquina protegido por ACL.");
 if (!File.Exists(keyPath)) throw new InvalidOperationException("Faltan claves locales. Ejecute scripts/setup-security.sh y prepare la identidad central según docs/cloud-identity.md. No se abrirá local.db sin cifrar.");
 var databaseKey = KeyVault.Unlock(keyPath, Environment.GetEnvironmentVariable("AGROPECUARIA_MASTER_PASSWORD"));
-var store = new SqlitePosStore(Path.Combine(dataDirectory, "local.secure.db"), identity, databaseKey);
+var store = new SqlitePosStore(Path.Combine(dataDirectory, "local.secure.db"), identity, databaseKey, existingOnly: serviceMode);
 store.Initialize();
 builder.Services.AddSingleton<IPosStore>(store);
 builder.Services.AddSingleton<IOutbox>(store);
@@ -161,6 +160,16 @@ app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
+    if (serviceMode)
+    {
+        var host = context.Request.Host;
+        if (!context.Request.IsHttps || host.Port != port ||
+            (host.Host != "127.0.0.1" && !string.Equals(host.Host, "localhost", StringComparison.OrdinalIgnoreCase)) ||
+            context.Request.Headers.ContainsKey("Origin") || context.Request.Headers.ContainsKey("Sec-Fetch-Site"))
+        { context.Response.StatusCode = StatusCodes.Status403Forbidden; return; }
+        if (gate.Blocked && context.Request.Path != "/health")
+        { context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
+    }
     try { await next(context); }
     catch (RuleViolation ex) { await Results.Problem(ex.Message, statusCode: 400).ExecuteAsync(context); }
     catch (OperationConflict ex) { await Results.Problem(ex.Message, statusCode: 409).ExecuteAsync(context); }
@@ -171,7 +180,7 @@ app.Use(async (context, next) =>
     catch (OverflowException) { await Results.Problem("Cantidad o importe fuera de rango.", statusCode: 400).ExecuteAsync(context); }
 });
 app.UseRouting(); app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
-app.MapGet("/health", () => Results.Ok(new { Status = "LocalReady", DevelopmentOnly = !serviceMode, Environment = builder.Environment.EnvironmentName, IdentityConfigured = cloudEndpoint != null })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { Status = gate.Blocked ? "Maintenance" : "LocalReady", Version = typeof(ServiceGate).Assembly.GetName().Version!.ToString(3), DevelopmentOnly = !serviceMode, Environment = builder.Environment.EnvironmentName, IdentityConfigured = cloudEndpoint != null })).AllowAnonymous();
 app.MapPost("/api/auth/login", async (LoginRequest request, IOperatorAccounts accounts, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(legacyIdentity ? accounts.Login(request) : await cloud.LoginAsync(request, ct)))
     .AllowAnonymous().RequireRateLimiting("credentials");

@@ -2,7 +2,7 @@
 
 Alcance del MVP. primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
 
-Se verifican 21 de 24 criterios funcionales y técnicos de esta lista (87,5 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
+Se verifican 22 de 24 criterios funcionales y técnicos de esta lista (91,7 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
 
 | # | Criterio | Estado |
 |---|---|---|
@@ -24,12 +24,12 @@ Se verifican 21 de 24 criterios funcionales y técnicos de esta lista (87,5 %). 
 | 16 | Conversión de legado con informe y conciliación | Verificado con datos ficticios |
 | 17 | Snapshot consistente y cifrado sin clonar sesiones | Verificado |
 | 18 | [Imágenes con almacenamiento y sincronización](product-images.md) | Verificado en desarrollo con almacenamiento local de prueba. Adaptador Google probado con cliente simulado |
-| 19 | Servicio Windows con TLS, ACL e identidad validados | Implementado en Staging; pendiente aceptación final |
+| 19 | Servicio Windows con TLS, ACL e identidad validados | Verificado en Windows Staging con renovación TLS y permisos restringidos |
 | 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | [Respaldos automáticos y recuperación de ventas no enviadas](disaster-recovery.md) | Implementado con pruebas de reintentos, acuses perdidos, reanudación y conciliación |
 | 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
 | 23 | [Pagos y caja](cash.md), [descuentos, anulaciones y devoluciones](sale-adjustments.md) | Implementado con límites por cajero, permisos, reembolsos por medio de pago y réplica |
-| 24 | Instalación/actualización y aceptación en Windows limpio | Pendiente |
+| 24 | Instalación/actualización y aceptación en Windows limpio | Ensayo automatizado con firma de prueba. Pendientes firma comercial y aceptación en PC física |
 
 El porcentaje corresponde al backend MVP de esta lista. La UI, impresión, hardware, requisitos fiscales y la plataforma comercial SaaS requieren su propia aceptación. No se trasladan automáticamente a este porcentaje.
 
@@ -49,6 +49,6 @@ Una sesión GitHub en el llavero no concede acceso a Google. Firebase real requi
 
 No habilitar Production para ocultar pendientes de TLS/ACL o despliegue. Las pruebas de DPAPI CurrentUser en un runner Windows verifican esa cuenta, no una identidad de servicio dedicada en la laptop del cliente.
 
-## Preparación Windows (2026-11-29)
+## Preparación Windows
 
-Servicio de cuenta virtual, TLS loopback, DPAPI de máquina con ACL, exportación de recuperación y MSI implementados. La prueba de instalación real está en el job Windows; su resultado debe revisarse antes de distribuir el MSI. La [prueba de instalación en Windows](https://github.com/alexmatzar/Agropecuaria-CM/actions/runs/46316874030) pasó. El criterio 19 sigue abierto hasta validar firma, renovación y actualización en Windows limpio. Ver [guía](windows-service.md).
+El criterio 19 cubre la identidad de servicio, TLS local, ACL, DPAPI y renovación en Windows de pruebas. El criterio 24 conserva la aceptación física y los requisitos de distribución. Revisar [el procedimiento de actualización y recuperación](windows-updates.md) antes de instalar.

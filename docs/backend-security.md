@@ -129,4 +129,4 @@ Solo restablece un administrador existente, revoca todas las sesiones y obliga a
 
 Las pruebas verifican base y WAL sin texto de negocio legible, clave errónea/ausente, recuperación y alteración del sobre, copia cifrada, sesiones excluidas de restauración, migración de esquema, roles por HTTP, revocación, caducidad/lockout y sincronización tras corte/reinicio.
 
-El [servicio Windows de pruebas](windows-service.md) utiliza HTTPS, una cuenta virtual, ACL y DPAPI de máquina. Faltan la aceptación en Windows limpio, la actualización firmada y la revisión de seguridad independiente. La nube real y las pantallas WPF de administración siguen pendientes.
+El [servicio Windows de pruebas](windows-service.md) utiliza HTTPS, una cuenta virtual, ACL y DPAPI de máquina. Faltan la aceptación en Windows limpio, la firma comercial, el ensayo de corte físico y la revisión de seguridad independiente. La nube real y las pantallas WPF de administración siguen pendientes.

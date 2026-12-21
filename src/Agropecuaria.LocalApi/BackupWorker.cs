@@ -2,10 +2,11 @@ using Agropecuaria.Infrastructure;
 
 namespace Agropecuaria.LocalApi;
 
-public sealed class BackupWorker(AutomaticBackups backups, ILogger<BackupWorker> log) : BackgroundService
+public sealed class BackupWorker(ServiceGate gate, AutomaticBackups backups, ILogger<BackupWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await gate.WaitAsync(stoppingToken);
         if (!backups.Status.Enabled) return;
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(backups.Status.IntervalMinutes));
         do

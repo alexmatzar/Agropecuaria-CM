@@ -8,7 +8,7 @@ Esta entrega incluye **PostgreSQL real en pruebas, sincronización comercial, re
 
 El WinUI original se conserva como referencia en el commit `2ab38641af73c7bc6ef792cb0dda98b7dbdecb95` de [alexmatzar/Agropecuaria-CM](https://github.com/alexmatzar/Agropecuaria-CM). No se importaron sus datos ni secretos.
 
-El servicio Windows y el MSI de Staging se preparan según [la guía de instalación del backend](docs/windows-service.md). Firebase real y Production siguen pendientes.
+El servicio Windows y el MSI de Staging se preparan según [la guía de instalación del backend](docs/windows-service.md). Ver [renovación y actualización segura de la caja](docs/windows-updates.md). Firebase real y Production siguen pendientes.
 
 ## Comportamiento actual
 
