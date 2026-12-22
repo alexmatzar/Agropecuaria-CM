@@ -13,9 +13,9 @@
 - Verificar cambios relevantes con `bash scripts/check.sh`. Las pruebas usan datos temporales y procesos locales aislados.
 - WPF compila por targeting Windows desde Mac, pero ejecución, UX, servicio, ACL, instalador e impresión deben probarse en Windows.
 - Separar estado de nube, estado de servicio local y errores de autenticación. La falta de nube no bloquea operaciones locales mientras exista una sesión previamente validada y vigente.
-- Identidad vigente: ADR 003. Firebase Auth valida cuentas; la autoridad central guarda permisos por negocio/sucursal. Nunca volver a contraseñas locales como fallback de login.
+- ADR 005 elige Supabase Auth, PostgreSQL y Storage. ADR 003 describe el emulador histórico de regresión. La autoridad central guarda permisos por negocio/sucursal. Nunca volver a contraseñas locales como fallback de login.
 - Login/cambio de cuenta y administración requieren conexión. Una sesión ya validada opera con una concesión offline de hasta 24 horas; una caída no puede extenderla. Errores de proveedor no equivalen a revocación.
-- Firebase Admin SDK y credenciales PostgreSQL pertenecen solo al servidor de nube. La UI recibe un token local opaco, nunca refresh tokens, claves de base o credenciales administrativas Firebase.
+- Las claves administrativas de Supabase y las credenciales PostgreSQL pertenecen solo al servidor de nube. La UI recibe un token local opaco, nunca refresh tokens, claves de base ni credenciales administrativas.
 - Cloud:UseSqliteDevelopment y el emulador son adaptadores explícitos de prueba. La sincronización comercial debe probarse contra PostgreSQL real; no confundir pruebas locales con una nube desplegada. El servidor rechaza Production.
 - ADR 004 define una autoridad de inventario por sucursal, dispositivos revocables y feed por cursor. No reemplazar escritor automáticamente ni reactivar uno revocado; los pendientes del anterior deben conservarse para conciliación.
 - El pull confirma cursor e inbox junto con datos en una transacción y nunca genera outbox de regreso. Bloquear consulta de inventario parcial y escritura durante la restauración inicial.

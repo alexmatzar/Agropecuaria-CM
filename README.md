@@ -4,15 +4,17 @@
 
 POS para Windows con servicio REST local, SQLite cifrada y operación sin conexión después de iniciar sesión online. Un repositorio contiene backend, contratos, cliente y WPF. Desarrollo y pruebas de backend en macOS ARM64 con .NET 10 y VS Code.
 
-Esta entrega incluye **PostgreSQL real en pruebas, sincronización comercial, restauración de datos, conversor de la SQLite antigua, aprovisionamiento recuperable de cuentas y auditoría central**. Identidad central con Firebase Auth, permisos por negocio/sucursal y sesiones locales se verifican con el emulador oficial. La conexión y el despliegue reales se documentan por separado; el código sigue bloqueando Production. La caja WPF y el despliegue Windows están pendientes.
+**Nube elegida para v2 · Supabase Auth, Postgres y Storage.** Ver [arquitectura y ruta de migración](docs/cloud-supabase.md), [estimaciones para 1, 10, 100 y 1 000 negocios](docs/cloud-budget.md) y [calculadora local](docs/cloud-costs.html). Abrir el HTML descargado en un navegador. El piloto incluye reportes e IA en su alcance, sin suscripciones ni cobros a usuarios. Los adaptadores de Supabase, los reportes y la IA siguen pendientes. No se ha contratado ni desplegado infraestructura.
+
+Esta entrega incluye **PostgreSQL real en pruebas, sincronización comercial, restauración de datos, conversor de la SQLite antigua, aprovisionamiento recuperable de cuentas y auditoría central**. Las pruebas existentes de identidad, permisos por negocio y sesiones locales todavía usan Firebase Auth Emulator como referencia de regresión. La conexión y el despliegue reales se documentan por separado; el código sigue bloqueando Production. La caja WPF y el despliegue Windows están pendientes.
 
 El WinUI original se conserva como referencia en el commit `2ab38641af73c7bc6ef792cb0dda98b7dbdecb95` de [alexmatzar/Agropecuaria-CM](https://github.com/alexmatzar/Agropecuaria-CM). No se importaron sus datos ni secretos.
 
-El servicio Windows y el MSI de Staging se preparan según [la guía de instalación del backend](docs/windows-service.md). Ver [renovación y actualización segura de la caja](docs/windows-updates.md). Firebase real y Production siguen pendientes.
+El servicio Windows y el MSI de Staging se preparan según [la guía de instalación del backend](docs/windows-service.md). Ver [renovación y actualización segura de la caja](docs/windows-updates.md). La integración de Supabase y Production siguen pendientes.
 
 ## Comportamiento actual
 
-- Login y cambio de cuenta requieren Firebase y la autoridad de permisos disponibles. No hay fallback a contraseñas locales.
+- Login y cambio de cuenta requieren conexión al proveedor de identidad y a la autoridad de permisos. No hay fallback a contraseñas locales.
 - Roles Admin, Cashier y Viewer aplicados en las APIs. Alta, cambio de rol, desactivación y contraseñas requieren conexión.
 - Una sesión validada permite continuar vendiendo sin conexión hasta 24 horas desde la última validación online. El servicio intenta renovarla cada minuto; una caída no extiende el plazo.
 - SQLite local cifrada con SQLite3 Multiple Ciphers/ChaCha20-Poly1305, clave por instalación, sobre recuperable y respaldo cifrado. Los tokens de renovación quedan dentro de la base cifrada.
@@ -28,9 +30,11 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Cliente HTTP y base WPF de consulta, sin acceso a SQLite ni su clave.
 - WPF con modo explícito --preview y datos ficticios para revisar la ventana sin configurar el backend. GitHub Actions produce un paquete Windows x64 autocontenido y una captura WPF real.
 
-Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La sincronización comercial ya funciona entre procesos locales usando PostgreSQL; aún no hay servidor público. Las [fotos de productos](docs/product-images.md) se comprimen a WebP en el POS y se sincronizan por contenido con almacenamiento de objetos. El adaptador de Google Cloud Storage está preparado y pendiente de validación con un bucket real. Datos que nunca se enviaron o respaldaron fuera del equipo no se recuperan por iniciar sesión.
+Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La sincronización comercial ya funciona entre procesos locales usando PostgreSQL; aún no hay servidor público. Las [fotos de productos](docs/product-images.md) se comprimen a WebP en el POS y se sincronizan por contenido con almacenamiento de objetos. El adaptador Google se conserva como referencia de pruebas hasta validar Supabase Storage. Datos que nunca se enviaron o respaldaron fuera del equipo no se recuperan por iniciar sesión.
 
 ## Preparar y verificar en Mac
+
+Los siguientes comandos reproducen el laboratorio histórico. Para la nueva nube seguir [ADR 005](docs/cloud-supabase.md). No crear un proyecto Firebase real.
 
 ```bash
 cd /Users/alex/Desktop/Agropecuaria-CM
@@ -166,7 +170,7 @@ Total Q90.00, vuelto Q10.00 y efectivo esperado Q140.00. Ver [conteo y cierre](d
 
 ## Límites y siguiente entrega
 
-LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan Firebase real, despliegue administrado, aceptación del servicio Windows y del instalador, invitaciones, observabilidad, copias/PITR de PostgreSQL y ensayos de recuperación operativa.
+LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback, Firebase emulado y PostgreSQL del contenedor son de desarrollo. El diario de alta y la auditoría de cambios de cuentas ya están implementados. Faltan los adaptadores de Supabase, despliegue administrado, aceptación del servicio Windows y del instalador, invitaciones, observabilidad, copias/PITR de PostgreSQL y ensayos de recuperación operativa.
 
 La sincronización actual cubre altas de catálogo, ventas, descuentos, cobros, anulaciones, devoluciones, turnos, arqueos, compras, ajustes y archivo histórico convertido. Quedan pendientes la edición remota de precios, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. El proceso de recuperación compara los eventos antes de reenviar pendientes. Una venta nunca enviada y ausente de toda copia disponible no se puede reconstruir tras perder el disco.
 

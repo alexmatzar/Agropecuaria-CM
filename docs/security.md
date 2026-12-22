@@ -1,6 +1,6 @@
 # Seguridad — backend local e identidad central
 
-La identidad actual está descrita en [ADR 003](cloud-identity.md): Firebase Auth, autoridad central de permisos y sesión offline limitada. Cifrado y recuperación de datos permanecen en [ADR 002](backend-security.md); su elección anterior de contraseñas locales queda sustituida. Se conserva el bloqueo de producción en ambos hosts hasta validar despliegue, PostgreSQL, Windows y TLS.
+La arquitectura objetivo usa [Supabase según ADR 005](cloud-supabase.md). El laboratorio de [ADR 003](cloud-identity.md) conserva el emulador Firebase, autoridad central de permisos y sesión offline limitada. Cifrado y recuperación de datos permanecen en [ADR 002](backend-security.md); su elección anterior de contraseñas locales queda sustituida. Se conserva el bloqueo de producción en ambos hosts hasta validar despliegue, PostgreSQL, Windows y TLS.
 
 ## Barreras actuales de desarrollo
 
@@ -27,6 +27,6 @@ El código compilado no es secreto inexpugnable. Un administrador de la máquina
 
 ## Decisiones que faltan antes de usar datos reales
 
-Validar en Windows DPAPI bajo la identidad real del servicio y ACL; aprovisionar TLS; revisar recuperación operativa y custodia de material; escoger proveedor de nube/región y objetivos de recuperación; validar hardware. La variante elegida es SQLite3 Multiple Ciphers con su distribución mantenida por el proyecto. Ninguna credencial del Firebase antiguo se importa a esta base.
+Validar en Windows DPAPI bajo la identidad real del servicio y ACL; aprovisionar TLS; revisar recuperación operativa y custodia de material; validar región de Supabase y objetivos de recuperación; validar hardware. La variante elegida es SQLite3 Multiple Ciphers con su distribución mantenida por el proyecto. Ninguna credencial del Firebase antiguo se importa a esta base.
 
 Las distribuciones oficiales .NET de SQLCipher tienen condiciones comerciales. Los bundles públicos `e_sqlcipher` son de terceros y no cuentan con soporte de Zetetic; se evita integrarlos automáticamente como si fueran la opción oficial. [Proveedor SQLCipher](https://www.zetetic.net/sqlcipher/sqlcipher-for-dotnet/).

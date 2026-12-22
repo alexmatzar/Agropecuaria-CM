@@ -1,6 +1,6 @@
 # Servicio e instalador Windows: Staging
 
-Esta etapa prepara solo el backend. Firebase real continúa pendiente. No inicia sesión con cuentas locales ni activa Production. No usar aún datos del cliente. El MSI x64 incluye .NET y registra un servicio de arranque manual hasta completar el aprovisionamiento; no necesita Visual Studio, SDK ni PostgreSQL en la PC.
+Esta etapa prepara solo el backend. La integración de Supabase según [ADR 005](cloud-supabase.md) continúa pendiente. No inicia sesión con cuentas locales ni activa Production. No usar aún datos del cliente. El MSI x64 incluye .NET y registra un servicio de arranque manual hasta completar el aprovisionamiento; no necesita Visual Studio, SDK ni PostgreSQL en la PC.
 
 ## Construir y validar
 
@@ -32,7 +32,7 @@ El ensayo instala el MSI, verifica cuenta, TLS, ACL, recuperación de claves, re
 Invoke-RestMethod https://127.0.0.1:5187/health
 ```
 
-El aprovisionamiento requiere que ProgramData/AgropecuariaCM no exista; nunca adopta o sobrescribe datos anteriores. Para un negocio real los identificadores deben venir de la autoridad central: no inventarlos ni cambiar la identidad de una SQLite existente. Mientras Firebase siga pendiente, la instalación demuestra infraestructura y aislamiento, no ventas con usuarios reales.
+El aprovisionamiento requiere que ProgramData/AgropecuariaCM no exista; nunca adopta o sobrescribe datos anteriores. Para un negocio real los identificadores deben venir de la autoridad central: no inventarlos ni cambiar la identidad de una SQLite existente. Mientras la integración de identidad siga pendiente, la instalación demuestra infraestructura y aislamiento, no ventas con usuarios reales.
 
 El script crea un certificado TLS RSA no exportable, válido un año, restringido a servidor y SAN localhost/127.0.0.1. Confía solamente en su parte pública mediante el almacén Root de la máquina y concede lectura de la clave privada a la cuenta virtual. Kestrel escucha exclusivamente 127.0.0.1:5187 con TLS 1.2/1.3; no abre el firewall ni escucha en LAN. La [tarea de renovación y el actualizador](windows-updates.md) comparten un bloqueo de mantenimiento. El certificado se reemplaza durante los últimos 30 días de vigencia.
 
@@ -64,6 +64,6 @@ Diagnóstico: visor de eventos Application/Service Control Manager y `Get-Servic
 
 ## Pendientes antes de producción
 
-Se requieren una identidad de publicación real, sellado de tiempo, ensayos de cortes físicos, aceptación en Windows limpio, autoridad HTTPS y Firebase reales y pruebas operativas de recuperación. Production permanece bloqueado.
+Se requieren una identidad de publicación real, sellado de tiempo, ensayos de cortes físicos, aceptación en Windows limpio, autoridad HTTPS y Supabase reales y pruebas operativas de recuperación. Production permanece bloqueado.
 
 Referencias: [servicios .NET](https://learn.microsoft.com/dotnet/core/extensions/windows-service), [cuentas de servicio](https://learn.microsoft.com/windows/win32/services/service-user-accounts), [alcances DPAPI](https://learn.microsoft.com/dotnet/api/system.security.cryptography.dataprotectionscope), [ServiceInstall de WiX](https://docs.firegiant.com/wix/schema/wxs/serviceinstall/).

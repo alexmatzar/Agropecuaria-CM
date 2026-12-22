@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es-GT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Agropecuaria CM · Capacidad y costos de la nube</title>
+<style>
+:root{--ink:#153a32;--mid:#47665c;--line:#d6e0d9;--paper:#f4f6f0;--mint:#c4eeaa;--deep:#103f36;--green:#167255;--gold:#df9941}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);font:15px/1.47 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:1270px;margin:auto;padding:26px clamp(14px,3vw,44px) 42px}
+header, .split, .row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{margin-bottom:22px}header b{letter-spacing:.05em;font-size:14px}header svg{vertical-align:middle;margin-right:10px}small,.hint,footer,.sub{color:var(--mid);font-size:13px}
+button,input,select{font:inherit;color:inherit;border-radius:8px;border:1px solid #bacbc3;background:white;padding:8px 11px}
+button{cursor:pointer;font-weight:600;font-size:13px}button:hover{background:#e5efdc}
+:focus-visible{outline:3px solid #c99739;outline-offset:2px}
+section,details{border-radius:16px;background:#fff;border:1px solid var(--line);margin:16px 0;padding:22px}
+h1,h2,p{margin:0}h1{font-size:clamp(28px,3.4vw,45px);line-height:1.12;letter-spacing:-.04em;margin:8px 0 12px}
+h2,summary{font-size:19px;letter-spacing:-.025em;font-weight:670}summary{cursor:pointer}
+.tag{letter-spacing:.11em;text-transform:uppercase;font-weight:700;font-size:11px}
+.hero{color:white;background:var(--deep);padding:clamp(20px,3vw,34px);display:grid;grid-template-columns:1.18fr 1fr;align-items:center;gap:34px}
+.hero .tag{color:var(--mint)}.hero p{color:#d5e5de;max-width:510px}.hero .meter{font-size:13px}
+.meter b{font-weight:550}.track{height:6px;margin:7px 0 13px;border-radius:8px;overflow:hidden;background:#396458}
+.track span{display:block;height:100%;width:0;background:var(--mint)}.track .warn{background:#ffc979}
+#pilot{font-size:13px;color:var(--mint);margin-top:4px}#pilot.warn{color:#ffdb94}
+.scroll{overflow:auto;margin:12px -6px 0}table{width:100%;font-size:14px;border-collapse:collapse;text-align:right;white-space:nowrap}
+th,td{padding:13px 10px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--mid);font-weight:570}th:first-child,td:first-child{text-align:left}
+tr:last-child td{border:0}td:first-child{font-weight:640}td.total{color:var(--green);font-size:18px;font-weight:730;background:#f3f8ee}
+.stack{display:flex;height:6px;overflow:hidden;min-width:85px;margin-top:6px;border-radius:3px}.stack i{display:block}
+#price th:nth-child(n+2):nth-child(-n+6)::before{content:"";display:inline-block;height:8px;width:8px;border-radius:50%;margin-right:5px;background:var(--dot)}
+#price th:nth-child(2),.stack i:nth-child(1){--dot:#137559}
+#price th:nth-child(3),.stack i:nth-child(2){--dot:#64b587}
+#price th:nth-child(4),.stack i:nth-child(3){--dot:#657f9d}
+#price th:nth-child(5),.stack i:nth-child(4){--dot:#c4bda7}
+#price th:nth-child(6),.stack i:nth-child(5){--dot:#dc8d28}
+.stack i{background:var(--dot)}.sub{margin-top:6px}.notice{background:#f2f6ef;border-left:3px solid var(--green);font-size:14px;padding:12px 15px;margin:12px 0 0}
+.fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0 0}label{display:block;font-size:13px;color:var(--mid);font-weight:550}input,select{width:100%;display:block;margin-top:5px;font-size:15px;color:var(--ink)}
+input:invalid{border-color:#b44}.bad{color:#983e23;margin-top:9px}#invalid:empty,#warning:empty{display:none}
+a{color:#0f674d;text-underline-offset:2px}li{margin:9px 0}footer{padding:3px 6px}footer p{margin:8px 0}
+@media(max-width:900px){.hero{grid-template-columns:1fr;gap:20px}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}section,details{padding:16px}}
+@media(max-width:510px){.fields{grid-template-columns:1fr 1fr;gap:10px}select,input{font-size:13px;padding:7px 4px}.fields label:has(select){grid-column:span 2}label{display:flex;flex-direction:column;justify-content:space-between}th,td{padding:10px 6px}}
+@media print{@page{size:A4 landscape;margin:9mm}body{background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}header button,section button{display:none}header{margin-bottom:6px}.hero{grid-template-columns:1fr 1fr;padding:18px}h1{font-size:30px}.fields{grid-template-columns:repeat(4,1fr)}.scroll{overflow:visible}section,details{break-inside:avoid;padding:12px;margin:8px 0}th,td{padding:7px;font-size:12px}.sub,small,footer{font-size:11px}}
+</style>
+</head>
+<body>
+<main>
+<header><b><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103f36"/><path d="M16 26V13M16 22Q6 22 6 12Q16 12 16 22M16 17Q16 5 27 5Q27 17 16 17" fill="#c4eeaa" stroke="#c4eeaa" stroke-width="1.5"/></svg>AGROPECUARIA CM &nbsp; / &nbsp; V2</b>
+<div class="row"><small>Modelo del 22 dic 2026 · USD</small><button id="print" type="button">Imprimir / PDF</button></div></header>
+<noscript>Activa JavaScript en tu navegador para recalcular. Los cálculos se ejecutan en tu dispositivo.</noscript>
+<section class="hero">
+<div><div class="tag">Supabase Free &nbsp; · &nbsp; 1 negocio &nbsp; · &nbsp; <span id="month"></span></div>
+<h1>¿Cabe el piloto?</h1>
+<p>El laboratorio local usa tu equipo. Su costo adicional de nube es <b>US$0</b>. Estas barras comparan la carga prevista de una tienda con las cuotas de Supabase Free.</p></div>
+<div class="meter" aria-live="polite"><div id="meters"></div><p id="pilot"></p></div>
+</section>
+<section>
+<div class="split"><h2>Operación mensual con API alojada</h2><span class="tag" id="plan"></span></div>
+<p class="sub">Proyección con Supabase Pro y una base compartida por escenario. Los importes representan gastos técnicos del conjunto de negocios. El piloto no cobra mensualidad.</p>
+<div class="scroll" tabindex="0"><table id="price" aria-label="Costo mensual estimado en dólares"><thead><tr><th>Negocios</th><th>Supabase</th><th>API .NET</th><th>PITR</th><th>Operación</th><th>IA</th><th>Total USD</th><th>Por negocio</th></tr></thead><tbody></tbody></table></div>
+<p class="sub">La barra indica la composición de cada total. PITR permite recuperar PostgreSQL a un instante de los últimos 7 días. Operación incluye copias externas y una reserva para correo, registros y tareas.</p>
+<p class="notice" id="difference"></p>
+</section>
+<section><div class="split"><h2>Supuestos por negocio</h2><button id="reset" type="button">Restablecer valores</button></div>
+<div class="fields" id="controls">
+<label>Ventas diarias<input required type="number" id="daily" min="0" max="10000" value="60"></label>
+<label>Días abiertos al mes<input required type="number" id="days" min="1" max="30" value="26"></label>
+<label>Mes de operación<input required type="number" id="months" min="1" max="120" value="12"></label>
+<label>KiB por venta<input required type="number" id="kib" min="1" max="256" step="0.1" value="12"></label>
+<label>Fotos únicas al inicio<input required type="number" id="photos" min="0" max="100000" value="1000"></label>
+<label>Fotos nuevas al mes<input required type="number" id="newPhotos" min="0" max="10000" value="20"></label>
+<label>KiB por foto WebP<input required type="number" id="photoKiB" min="1" max="160" value="80"></label>
+<label>Consultas de IA al mes<input required type="number" id="prompts" min="0" max="100000" value="60"></label>
+<label>Sincronización en reposo<select id="traffic"><option value="target">Objetivo · 1 por minuto</option><option value="current">Actual · 2 cada 2,5 s</option></select></label>
+<label>Equipo encendido<select id="schedule"><option value="always">24 h × 30 días</option><option value="shift">12 h por día abierto</option></select></label>
+<label>Exportación de PostgreSQL<select id="exports"><option value="weekly">Semanal · 5 copias</option><option value="daily">Diaria · 30 copias</option></select></label>
+<label>Recuperación puntual en Pro<select id="pitr"><option value="large">Desde 100 negocios</option><option value="all">En todos</option><option value="off">Sin PITR</option></select></label>
+</div>
+<p class="bad" id="invalid" role="alert"></p>
+<p id="runway" class="sub"></p>
+</section>
+<section><h2>Capacidad del conjunto de negocios</h2>
+<div class="scroll" tabindex="0"><table id="load" aria-label="Capacidad y tráfico mensual"><thead><tr><th>Negocios</th><th>Ventas / mes</th><th>BD · GB</th><th>Disco · GB</th><th>Fotos · GB</th><th>Salida · GB/mes</th><th>Base</th><th>API</th></tr></thead><tbody></tbody></table></div>
+<p id="warning" class="bad"></p><p class="sub">La base y las fotos se acumulan desde el primer mes. El tráfico incluye exportaciones externas. Los tamaños de servidor son hipótesis fijas. Si aumentas la carga, vuelve a probar CPU, conexiones, almacenamiento y tiempos de respuesta.</p>
+</section>
+<details><summary>Cómo se hizo el cálculo</summary>
+<ul>
+<li>Una tienda, un servicio de Windows, cuatro usuarios y una sesión activa durante 12 horas por día abierto. El equipo puede seguir sincronizando el resto del día. El intervalo objetivo requiere cambiar el servicio actual. Ningún ajuste de esta página cambia la caja.</li>
+<li>La base parte de 50 MB comunes y 15 MB por tienda. Suma 2 MB por tienda al mes para otras operaciones, más las ventas. Una prueba de 900 ventas locales en PostgreSQL arrojó 5,8 / 7,2 / 10,8 KiB por ticket de 1 / 3 / 8 líneas. Se presupuestan 12 KiB. Disco previsto con 25 % de margen y mínimo de 8 GB. El proveedor cobra por lo aprovisionado. GB y MB son decimales.</li>
+<li>Pro US$25 + cómputo (US$10 / 15 / 60 / 210) − US$10 de crédito único. Excesos de US$0,125/GB de disco sobre 8 GB, US$0,0213/GB de fotos sobre 100 GB, US$0,09/GB de salida sin caché sobre 250 GB y US$0,00325 por usuario sobre 100.000. PITR opcional aproximado de US$100 por proyecto.</li>
+<li>Reserva de 2 KiB por petición y 12 KiB por evento. Se presupuestan 115 % de las ventas más 10 eventos por día y tienda, con envío y lectura, una validación por minuto de sesión y una petición por consulta de IA. Se lee el 10 % de fotos al mes. Cada copia externa incluye una base completa estimada al tamaño del mes y los objetos nuevos se exportan una vez. El primer mes incluye las fotos iniciales. No se descuenta caché.</li>
+<li>API en DigitalOcean App Platform, con 150 / 150 / 300 / 500 GiB de salida por instancia y US$0,02 por GiB adicional. Se reserva la misma salida estimada de Supabase más la subida de fotos para este segundo tramo. La reserva operativa es de US$5 / 10 / 25 / 100. B2 agrega US$0,00695/GB sobre 10 GB para copias y fotos. Una importación masiva, recuperación total o región adicional se debe cotizar aparte.</li>
+<li>IA opcional calculada con 2.000 tokens de entrada y 400 de salida por consulta, a US$1 y US$5 por millón respectivamente. Pon cero para modelar pruebas sin consumo externo. Los reportes usan cálculos locales y proyecciones SQL. No se han contratado proveedores.</li>
+</ul>
+</details>
+<footer><p>Referencias de tarifa · <a href="https://supabase.com/pricing">Supabase</a> · <a href="https://supabase.com/docs/guides/platform/manage-your-usage/point-in-time-recovery">PITR</a> · <a href="https://docs.digitalocean.com/products/app-platform/details/pricing/">DigitalOcean</a> · <a href="https://www.backblaze.com/cloud-storage/pricing">Backblaze B2</a> · <a href="https://platform.claude.com/docs/en/about-claude/pricing">IA de referencia</a></p>
+<p>El cálculo se ejecuta sin conexión. Solo los enlaces a tarifas abren páginas externas. Los importes no incluyen impuestos, personal, licencias, hardware ni garantías de disponibilidad.</p></footer>
+</main>
+<script id="model">// USD per 30-day month. Storage and egress use GB, App Platform uses GiB.
+const defaults = Object.freeze({
+  daily:60, days:26, months:12, kib:12, photos:1000, newPhotos:20, photoKiB:80,
+  prompts:60, pitr:"large", traffic:"target", schedule:"always", exports:"weekly"
+});
+const tiers = [
+  {n:1,    db:"Micro", compute:10,  recommendedGB:10,  units:1, unitCost:12, gib:150, ops:5},
+  {n:10,   db:"Small", compute:15,  recommendedGB:50,  units:2, unitCost:12, gib:150, ops:10},
+  {n:100,  db:"Medium",compute:60,  recommendedGB:100, units:2, unitCost:39, gib:300, ops:25},
+  {n:1000, db:"XL",    compute:210, recommendedGB:500, units:4, unitCost:78, gib:500, ops:100}
+];
+function estimate(a, t) {
+  const {n} = t;
+  const tickets = a.daily * a.days * n;
+  const users = 4*n;
+  const gbPerKiB = 1024/1e9;
+  const initial = 0.05 + 0.015*n;
+  const growth = 0.002*n + tickets*a.kib*gbPerKiB;
+  const database = initial + growth*a.months;
+  const disk = Math.max(8, Math.ceil(database*1.25));
+  const pictures = n*(a.photos+a.months*a.newPhotos)*a.photoKiB*gbPerKiB;
+  const uploaded = n*((a.months===1?a.photos:0)+a.newPhotos)*a.photoKiB*gbPerKiB;
+  // Upper planning allowance for periodic work (without network latency).
+  const seconds = a.schedule==="always" ? 30*86400 : a.days*12*3600;
+  const idle = n*seconds*(a.traffic==="current" ? 2/2.5 : 1/60);
+  const checks = n*a.days*12*60;
+  const prompts = n*a.prompts;
+  const events = Math.ceil(tickets*1.15) + 10*a.days*n;
+  const requests = idle+checks+2*events+prompts;
+  const mediaReads = pictures*0.1;
+  const copies = a.exports==="weekly" ? 30/7 : 30;
+  const exportGB = database*copies+uploaded;
+  // Combined allowance for replies, authorization, images and one offsite copy.
+  const traffic = (requests*2+events*12)*gbPerKiB + mediaReads + exportGB;
+  const apiGiB = (traffic+uploaded)*1e9/2**30;
+  const over = (use,quota,rate) => Math.max(0,use-quota)*rate;
+  const diskCost = over(disk,8,0.125);
+  const storageCost = over(pictures,100,0.0213);
+  const transferCost = over(traffic,250,0.09);
+  const authCost = over(users,100000,0.00325);
+  const supabase = 25 + t.compute-10 + diskCost+storageCost+transferCost+authCost;
+  const api = t.units*t.unitCost + over(apiGiB,t.units*t.gib,0.02);
+  const pitr = a.pitr==="all" || (a.pitr==="large" && n>=100) ? 100 : 0;
+  const vault = over((a.exports==="weekly"?5:30)*database+pictures,10,0.00695);
+  const ops = t.ops+vault;
+  const ai = prompts*(2000*1+400*5)/1e6;
+  const total = supabase+api+pitr+ops+ai;
+  const free = database<=0.5 && pictures<=1 && traffic<=5 && users<=50000;
+  return {...t, tickets,users,initial,growth,database,disk,pictures,idle,requests,traffic,
+    diskCost,storageCost,transferCost,authCost,exportGB,supabase,api,pitr,vault,ops,ai,total,free,
+    firstAlert:Math.max(0,Math.ceil((0.4-initial)/growth)),
+    quotaMonth:Math.max(0,Math.ceil((0.5-initial)/growth))};
+}</script>
+<script>
+const get = id => document.getElementById(id);
+const fmt = (n,d=2) => n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const usd = v => "$"+fmt(v);
+const controls = [...get("controls").querySelectorAll("select,input")];
+function render() {
+  const invalid = controls.find(c=>!c.validity.valid);
+  get("invalid").textContent = invalid ? "Revisa el valor de «"+invalid.parentElement.firstChild.textContent+"». Las cifras conservan el último escenario válido." : "";
+  if (invalid) return;
+  const a=Object.fromEntries(controls.map(c=>[c.id,c.tagName==="SELECT"?c.value:c.valueAsNumber]));
+  const rows=tiers.map(t=>estimate(a,t));
+  const one=rows[0];
+  get("month").textContent="Mes "+a.months;
+  get("meters").innerHTML=[["PostgreSQL",one.database*1000,500,"MB"],["Fotos",one.pictures*1000,1000,"MB"],["Salida sin caché",one.traffic,5,"GB"]].map(([label,value,cap,unit])=>
+    '<div class="split"><b>'+label+'</b><span>'+fmt(value,unit==="MB"?1:2)+' / '+fmt(cap,0)+' '+unit+'</span></div><div class="track"><span class="'+(value>=cap*.8?'warn':'')+'" style="width:'+Math.min(100,100*value/cap)+'%"></span></div>').join("");
+  const remote = one.api+one.ops+one.ai;
+  get("pilot").textContent=one.free
+    ? "Cabe en las cuotas modeladas. Con Free, la API alojada, operación e IA sumarían "+usd(remote)+" al mes. Falta medir el rendimiento."
+    : "Se supera alguna cuota de Free. Revisa las barras antes de planear el piloto.";
+  get("pilot").className=one.free?"":"warn";
+  get("plan").textContent="Mes "+a.months+" · "+(a.traffic==="target"?"Tráfico objetivo":"Tráfico actual");
+  get("runway").textContent="Una tienda añade "+fmt(one.growth*1000,1)+" MB al mes. La base alcanzaría el 80 % de Free en el mes "+one.firstAlert+" y los 500 MB en el mes "+one.quotaMonth+". Las fotos y el tráfico tienen límites independientes.";
+  document.querySelector("#price tbody").innerHTML=rows.map(r=>{
+    const parts=[r.supabase,r.api,r.pitr,r.ops,r.ai];
+    return '<tr><td>'+fmt(r.n,0)+'</td>'+parts.map(v=>'<td>'+usd(v)+'</td>').join("")+'<td class="total">'+usd(r.total)+'<div class="stack" aria-hidden="true">'+parts.map(v=>'<i style="width:'+100*v/r.total+'%"></i>').join("")+'</div></td><td>'+usd(r.total/r.n)+'</td></tr>';
+  }).join("");
+  const estimates = ["current","target"].map(traffic=>estimate({...a,traffic},tiers[3]));
+  get("difference").textContent="Con 1,000 negocios, el sondeo actual supone "+fmt(estimates[0].idle/1e6,1)+" millones de consultas de reposo al mes y un costo total de "+usd(estimates[0].total)+". El objetivo baja a "+fmt(estimates[1].idle/1e6,1)+" millones y "+usd(estimates[1].total)+", manteniendo los servidores elegidos.";
+  document.querySelector("#load tbody").innerHTML=rows.map(r=>"<tr>"+[fmt(r.n,0),fmt(r.tickets,0),fmt(r.database),fmt(r.disk,0),fmt(r.pictures),fmt(r.traffic),r.db,r.units+" × $"+r.unitCost].map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("");
+  const warnings=rows.filter(r=>r.disk>r.recommendedGB).map(r=>fmt(r.n,0));
+  get("warning").textContent=warnings.length ? "Revisar tamaño de cómputo en los escenarios de "+warnings.join(" y ")+" negocios. El disco previsto supera la recomendación del proveedor. El precio mostrado mantiene el cómputo inicial." : "";
+}
+get("controls").addEventListener("input",render);
+get("reset").addEventListener("click",()=>{for(const c of controls)c.value=defaults[c.id];render()});
+get("print").addEventListener("click",()=>window.print());
+render();
+</script>
+</body></html>

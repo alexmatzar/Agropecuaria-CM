@@ -7,6 +7,7 @@ using Agropecuaria.Domain;
 using Agropecuaria.Infrastructure;
 using Npgsql;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Agropecuaria.Tests;
 
@@ -20,8 +21,10 @@ public sealed class PostgresReplicationTests : IDisposable
     private readonly Membership owner;
     private readonly InstallationIdentity identity;
     private readonly SqlitePosStore source;
-    public PostgresReplicationTests()
+    private readonly ITestOutputHelper output;
+    public PostgresReplicationTests(ITestOutputHelper output)
     {
+        this.output = output;
         directory = new(() => database.Open(), true); directory.Initialize();
         owner = directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "owner-uid", "owner@example.test", "Owner");
         identity = new(owner.TenantId, owner.StoreId, Guid.NewGuid(), "GTQ");
@@ -44,6 +47,49 @@ public sealed class PostgresReplicationTests : IDisposable
         source.CompleteSale(new(Guid.NewGuid(), [new(product.Id, "Pound", 18)], shift.OperationId, new(9000)), admin);
         return source.ReadPending(100).ToList();
     }
+    // Report physical growth including indexes and TOAST. Page allocation varies by server,
+    // so assert business invariants, not a fixed number of bytes.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void MeasureSaleFootprint(int lines)
+    {
+        const int count = 300;
+        long Bytes() => database.Scalar<long>("""
+            SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c
+            WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r'
+            """);
+        var writer = Actor(Register());
+        var admin = CashFixture.Login(source, identity, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        var products = Enumerable.Range(1, lines).Select(i => source.CreateProduct(new(Guid.NewGuid(),
+            Guid.NewGuid(), $"Concentrado de prueba {i}", "Weight", "Quintal", 10, [new("Pound", 500)]))).ToList();
+        var shift = source.OpenShift(new(Guid.NewGuid(), 0), admin);
+        void SendPending()
+        {
+            foreach (var item in source.ReadPending(100))
+            {
+                var ack = cloud.Accept(writer, item);
+                Assert.Equal(item.EventId, ack.EventId);
+                source.Acknowledge(ack.EventId, DateTimeOffset.UtcNow);
+            }
+        }
+        SendPending();
+        var baseline = Bytes();
+        for (var i = 1; i <= count; i++)
+        {
+            source.CompleteSale(new(Guid.NewGuid(), products.Select(p => new SaleLineInput(p.Id, "Pound", 1)).ToList(),
+                shift.OperationId, new(500 * lines)), admin);
+            if (i % 50 == 0) SendPending();
+        }
+        Assert.Equal(0, source.PendingCount());
+        Assert.Equal(count, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));
+        Assert.Equal(count + lines + 1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
+        var growth = Bytes() - baseline;
+        var payload = database.Scalar<long>("SELECT sum(octet_length(envelope_json))::bigint FROM cloud_events WHERE cursor > " + (lines + 1));
+        output.WriteLine($"lines={lines} sales={count} pg_bytes={growth} envelope_bytes={payload} bytes_per_sale={growth / count}");
+    }
+
     [Fact]
     public void ReplacementFencesTheOldWriterAndReconcilesLostAndMissingSalesExactlyByEvent()
     {

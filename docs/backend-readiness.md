@@ -2,7 +2,7 @@
 
 Alcance del MVP. primer POS de una tienda, una autoridad de inventario, operación offline y réplica central. No representa un SaaS mundial terminado.
 
-Se verifican 22 de 24 criterios funcionales y técnicos de esta lista (91,7 %). El conteo da el mismo peso a cada criterio. Las horas y el esfuerzo restantes dependen de las pruebas y los requisitos de producción.
+El recuento anterior de 22 de 24 correspondía a la integración emulada. Con la elección de [Supabase](cloud-supabase.md) se reabren la integración de identidad y la de objetos. Las pruebas locales de reglas de negocio siguen vigentes. Recalcular el avance después de probar los adaptadores nuevos. Reportes e IA tienen su propia aceptación pendiente en el piloto.
 
 | # | Criterio | Estado |
 |---|---|---|
@@ -14,7 +14,7 @@ Se verifican 22 de 24 criterios funcionales y técnicos de esta lista (91,7 %). 
 | 6 | Movimientos y descuento transaccional | Verificado |
 | 7 | Operaciones idempotentes y reintentos | Verificado |
 | 8 | SQLite cifrada, sobre y recuperación de claves | Verificado |
-| 9 | Integración Firebase y permisos centrales | Verificado con emulador |
+| 9 | Supabase Auth y permisos centrales | Pendiente de integrar y probar. Regresión histórica con emulador Firebase |
 | 10 | Sesión offline limitada y revocación al reconectar | Verificado |
 | 11 | Alta de cuentas recuperable y auditoría central | Implementado y probado |
 | 12 | Aislamiento entre negocios y sucursales | Verificado |
@@ -23,9 +23,9 @@ Se verifican 22 de 24 criterios funcionales y técnicos de esta lista (91,7 %). 
 | 15 | Descarga y reconstrucción de datos enviados | Verificado |
 | 16 | Conversión de legado con informe y conciliación | Verificado con datos ficticios |
 | 17 | Snapshot consistente y cifrado sin clonar sesiones | Verificado |
-| 18 | [Imágenes con almacenamiento y sincronización](product-images.md) | Verificado en desarrollo con almacenamiento local de prueba. Adaptador Google probado con cliente simulado |
+| 18 | [Imágenes con almacenamiento y sincronización](product-images.md) | Verificado en almacenamiento local. Pendiente Supabase Storage |
 | 19 | Servicio Windows con TLS, ACL e identidad validados | Verificado en Windows Staging con renovación TLS y permisos restringidos |
-| 20 | Firebase real, API y PostgreSQL desplegados y protegidos | Pendiente |
+| 20 | Supabase, API y PostgreSQL desplegados y protegidos | Pendiente |
 | 21 | [Respaldos automáticos y recuperación de ventas no enviadas](disaster-recovery.md) | Implementado con pruebas de reintentos, acuses perdidos, reanudación y conciliación |
 | 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
 | 23 | [Pagos y caja](cash.md), [descuentos, anulaciones y devoluciones](sale-adjustments.md) | Implementado con límites por cajero, permisos, reembolsos por medio de pago y réplica |
@@ -33,7 +33,7 @@ Se verifican 22 de 24 criterios funcionales y técnicos de esta lista (91,7 %). 
 
 El porcentaje corresponde al backend MVP de esta lista. La UI, impresión, hardware, requisitos fiscales y la plataforma comercial SaaS requieren su propia aceptación. No se trasladan automáticamente a este porcentaje.
 
-## Alta de cuentas y auditoría
+## Alta de cuentas y auditoría en el laboratorio histórico
 
 La migración SQL 003 añade cloud_user_provisioning y cloud_account_audit. Cada alta online requiere OperationId. Se reserva el intento y un UID determinista por negocio/sucursal/operación antes de llamar a Firebase.
 
@@ -45,7 +45,7 @@ Altas, cambios de rol/estado y operaciones de contraseña quedan auditados. GET 
 
 ## Pendientes externos
 
-Una sesión GitHub en el llavero no concede acceso a Google. Firebase real requiere autorización Google, proyecto nuevo y configuración de proveedor. La API y PostgreSQL necesitan alojamiento, región, gestión de secretos, respaldos y presupuesto aprobados antes de activar recursos facturables.
+El siguiente paso de nube se realiza localmente según [ADR 005](cloud-supabase.md). Región, gestión de secretos, restauración, SMTP y presupuesto necesitan validación antes de un piloto remoto. El diseño de Supabase aún no habilita una instalación comercial.
 
 No habilitar Production para ocultar pendientes de TLS/ACL o despliegue. Las pruebas de DPAPI CurrentUser en un runner Windows verifican esa cuenta, no una identidad de servicio dedicada en la laptop del cliente.
 

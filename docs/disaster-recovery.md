@@ -1,6 +1,6 @@
 # Recuperación de caja en otra PC
 
-Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para vender. Solo datos ficticios. El servicio de Windows usa Staging. El ensayo completo usa PostgreSQL y Firebase Auth Emulator en desarrollo. La conexión a Firebase real y la operación administrada de PostgreSQL continúan pendientes.
+Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para vender. Solo datos ficticios. El servicio de Windows usa Staging. El ensayo completo usa PostgreSQL y Firebase Auth Emulator en desarrollo. Se debe validar la recuperación de identidad, PostgreSQL y archivos con [Supabase](cloud-supabase.md).
 
 ## Qué se puede recuperar
 
@@ -8,7 +8,7 @@ Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para 
 - Cada venta pendiente incluida en la copia conserva su identificador original, el recibo, el resultado de la operación, los movimientos, el pago y su posición en el turno.
 - Una venta que solo existe en un disco destruido, posterior al último respaldo disponible y nunca recibida por el servidor, **no es recuperable por software**. Si el disco sobrevive, aislarlo, conservarlo y obtener una copia final antes de autorizar el reemplazo. Revisar los folios y los cobros externos si existe una brecha.
 - Una copia en el mismo disco sirve para ciertos errores locales. Para robo o pérdida total se necesita una copia accesible desde otra máquina y la clave de recuperación del origen bajo custodia separada. Probar periódicamente ambas. Un disco conectado permanentemente comparte riesgos con el equipo. Mantener también una copia desconectada o con retención protegida.
-- No se respaldan aquí las cuentas de Firebase, PostgreSQL ni su configuración. Requieren políticas propias, restauración puntual y pruebas. El proceso no fija objetivos de tiempo ni de pérdida máxima de datos.
+- No se respaldan aquí las cuentas del proveedor de identidad, PostgreSQL ni su configuración. Requieren políticas propias, restauración puntual y pruebas. El proceso no fija objetivos de tiempo ni de pérdida máxima de datos.
 
 ## Configurar los respaldos
 
@@ -76,11 +76,11 @@ $store = [Guid](Read-Host 'StoreId')
 Stop-Service Agropecuaria.LocalApi
 & $cli stage-restore $paquete $claveOrigen --windows-service
 if ($LASTEXITCODE -ne 0) { throw 'Conservar la copia y revisar el destino' }
-# Completar la configuración de autoridad HTTPS, Firebase y sincronización antes de activar.
+# Completar la configuración de autoridad HTTPS, identidad y sincronización antes de activar.
 Start-Service Agropecuaria.LocalApi
 ```
 
-Mientras falten la autoridad HTTPS y Firebase reales, Windows permite probar el servicio, la generación y verificación del respaldo. No apunta al emulador. La activación completa se ensaya en desarrollo.
+Mientras falten la autoridad HTTPS y Supabase reales, Windows permite probar el servicio, la generación y verificación del respaldo. No apunta al emulador. La activación completa se ensaya en desarrollo.
 
 ### Comandos de desarrollo en Mac
 

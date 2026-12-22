@@ -4,7 +4,7 @@ Fecha: 2026-10-31. Estado: aceptada para la primera versión de un negocio con u
 
 ## Objetivo
 
-Registrar ventas, consultar inventario e imprimir aunque no haya internet, mientras exista una sesión previamente validada y vigente. Iniciar sesión/cambiar de cuenta requiere conexión según [ADR 003](cloud-identity.md). La nube no forma parte de la transacción de venta. Sincronización eventual y administración central se incorporan alrededor de una autoridad local por tienda.
+Registrar ventas, consultar inventario e imprimir aunque no haya internet, mientras exista una sesión previamente validada y vigente. Iniciar sesión/cambiar de cuenta requiere conexión según [ADR 003](cloud-identity.md) y [ADR 005](cloud-supabase.md). La nube no forma parte de la transacción de venta. Sincronización eventual y administración central se incorporan alrededor de una autoridad local por tienda.
 
 ## Componentes
 
@@ -19,9 +19,13 @@ flowchart LR
     S --> N[API de nube autenticada]
     N --> P[(PostgreSQL / membresías, inbox y negocio)]
     N -->|Eventos y cursor| S
-    A -->|Login y permisos| N
-    N --> F[Firebase Auth]
+    A -->|Login y renovación| F
+    A -->|Autorización| N
+    N --> F[Supabase Auth]
+    N --> G[Supabase Storage privado]
 ```
+
+El diagrama muestra el destino definido en [ADR 005](cloud-supabase.md). El laboratorio aún usa el emulador Firebase y objetos locales. Ver [presupuesto](cloud-budget.md).
 
 Monolito modular local y otro despliegue modular de nube. Cloud.Api implementa identidad central y recepción/descarga comercial contra PostgreSQL, comprobadas localmente; no hay nube desplegada. No se requieren microservicios, Kafka, Kubernetes ni infraestructura de mensajería para la primera tienda. REST define el límite entre procesos; las capas internas usan llamadas y puertos .NET. Ver [ADR 004](database-sync.md).
 
@@ -78,6 +82,6 @@ La PC de reemplazo usa su propia clave y requiere autorización explícita de Ad
 
 ## Estado verificable
 
-Implementados: proyectos separados, API local, SQLite v9 cifrada, [fotos WebP deduplicadas](product-images.md), identidad central Firebase, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, [turnos de caja, cobros y arqueos](cash.md), [descuentos y ajustes de ventas](sale-adjustments.md), outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
+Implementados: proyectos separados, API local, SQLite v9 cifrada, [fotos WebP deduplicadas](product-images.md), identidad central con Firebase emulado, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, [turnos de caja, cobros y arqueos](cash.md), [descuentos y ajustes de ventas](sale-adjustments.md), outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
 
-El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Pendientes: proyecto Firebase real, despliegue PostgreSQL administrado, almacenamiento de imágenes real, invitación de cuentas existentes, auditoría operativa completa, pantalla de login/administración WPF, migración del negocio real, impuestos, pantallas de caja, impresoras, firma del instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).
+El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Quedan pendientes los adaptadores de Supabase Auth y Storage, despliegue PostgreSQL administrado, invitación de cuentas existentes, auditoría operativa completa, pantalla de login/administración WPF, migración del negocio real, impuestos, pantallas de caja, impresoras, firma del instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).

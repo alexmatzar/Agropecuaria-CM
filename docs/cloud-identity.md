@@ -1,5 +1,7 @@
 # ADR 003 — identidad central y sesión local sin conexión
 
+> **Actualización del 22 de diciembre de 2026.** [ADR 005](cloud-supabase.md) sustituye al proveedor por Supabase. Las referencias a Firebase documentan las pruebas existentes y la migración de identidad. No crear un proyecto Google para el POS.
+
 Fecha: 2026-10-31. Aceptada e implementada como integración local con emulador. Sustituye la elección de contraseñas y operadores locales de ADR 002; conserva su diseño de cifrado y recuperación de datos.
 
 Actualización 2026-11-01: [ADR 004](database-sync.md) incorpora PostgreSQL probado, credenciales de dispositivo y sincronización comercial. Continúa sin proyecto Firebase real o nube desplegada.
@@ -78,18 +80,9 @@ Proyecto exclusivo `demo-agropecuaria-cm`, Auth en `127.0.0.1:9099`, UI desactiv
 
 La validación del SDK en modo emulador admite tokens sin firma únicamente para pruebas. Cloud.Api restringe la variable de emulador a loopback/proyecto demo y mantiene bloqueo de producción. No copiar esa configuración a un despliegue real.
 
-## Preparar el nuevo proyecto real
+## Migración de identidad
 
-No se creó un proyecto Google/Firebase, cuenta de facturación ni recurso de pago. Próximo aprovisionamiento: proyecto nuevo, proveedor email/password y configuración de identidad, permisos mínimos y recuperación del propietario. No pegar claves privadas en chats o Git.
-
-| Dónde | Configuración |
-|---|---|
-| POS | `Firebase__ApiKey` de cliente y `Identity__AuthorityEndpoint` HTTPS |
-| Servidor | `Firebase__ProjectId` del proyecto nuevo y credenciales mediante identidad de servicio/ADC |
-| Servidor | `ConnectionStrings__Cloud` PostgreSQL mediante gestor de secretos |
-| Pruebas solo | `Firebase__EmulatorEndpoint`, `FIREBASE_AUTH_EMULATOR_HOST`, `Cloud__UseSqliteDevelopment=true` |
-
-El POS no recibe credenciales Admin SDK ni conexión PostgreSQL. La API key de cliente identifica el proyecto, no sustituye autorización. PostgreSQL real ya tiene migraciones SQL verificadas y pruebas de aislamiento/concurrencia; la operación de producción, auditoría completa, límites, TLS, copias/PITR y recuperación de cuenta siguen pendientes.
+La autoridad actual usa Firebase en el laboratorio de regresión. El destino de [ADR 005](cloud-supabase.md) requiere Supabase Auth y una identidad interna estable. Mantener las pruebas de acceso, revocación, reintentos y permisos hasta reemplazar el emulador y sus adaptadores. El POS no recibe credenciales administrativas ni conexión PostgreSQL.
 
 ## Datos comerciales e imágenes
 
@@ -98,7 +91,3 @@ Mantener SQLite como autoridad local de una tienda; subir eventos de negocio por
 `tools/Agropecuaria.SyncReceiver.Dev` se conserva como receptor aislado de pruebas y no debe publicarse. Con `Sync:Mode=Cloud`, la outbox usa Cloud.Api/PostgreSQL, credenciales revocables de dispositivo y descarga transaccional por cursor. Los eventos soportados y las limitaciones de restauración están en ADR 004.
 
 Para imágenes usar almacenamiento de objetos y guardar referencias/metadatos en la base. No guardar Base64 en filas ni eventos. Dimensionar costes con GB, tamaño/cantidad de imágenes, tráfico, retención y volumen de operaciones; porcentajes de datos no bastan.
-
-El 1 GiB de Firestore corresponde a cuota gratuita, no a un límite total de Firebase ni de Firebase Auth. No dependemos de Firestore para el inventario. Cloud Storage for Firebase exige Blaze según los cambios de facturación vigentes; no habilitarlo automáticamente.
-
-Fuentes: [Firebase custom claims](https://firebase.google.com/docs/auth/admin/custom-claims), [verificación de tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens), [emulador Auth](https://firebase.google.com/docs/emulator-suite/connect_auth), [cuotas Firestore](https://firebase.google.com/docs/firestore/quotas), [Cloud Storage y facturación](https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024).

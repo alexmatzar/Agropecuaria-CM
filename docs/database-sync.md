@@ -217,7 +217,7 @@ En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), B
 
 ## Límites pendientes
 
-Proyecto Firebase real y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, validación del bucket real, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
+Integración de [Supabase](cloud-supabase.md) y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, validación del bucket real, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
 No hay aún edición remota de catálogo, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 

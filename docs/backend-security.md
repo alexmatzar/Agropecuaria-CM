@@ -2,7 +2,7 @@
 
 Fecha: 2026-10-31. Implementado en backend. La interfaz WPF y el despliegue Windows se validarán en otra entrega.
 
-**Decisión de autenticación sustituida por [ADR 003](cloud-identity.md).** Las secciones de contraseñas/cuentas locales se conservan como historia y referencia de pruebas legacy. La aplicación nueva exige Firebase online para login y una autoridad central para roles, con sesión offline limitada. `setup-security.sh` ahora solo prepara claves; no crea un administrador local. El cifrado, respaldo y recuperación de la base descritos aquí continúan vigentes.
+**Decisión de autenticación sustituida por [ADR 003](cloud-identity.md).** Las secciones de contraseñas/cuentas locales se conservan como historia y referencia de pruebas legacy. La aplicación exige identidad online según [ADR 005](cloud-supabase.md) para login y una autoridad central para roles, con sesión offline limitada. `setup-security.sh` ahora solo prepara claves; no crea un administrador local. El cifrado, respaldo y recuperación de la base descritos aquí continúan vigentes.
 
 ## Firebase y el trabajo sin internet
 
