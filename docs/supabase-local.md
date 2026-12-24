@@ -143,6 +143,6 @@ Cada prueba de base usa un esquema temporal con nombre aleatorio que borra al te
 
 ## Por qué no la CLI de Supabase
 
-La CLI oficial publica los puertos de sus contenedores en todas las interfaces de red de la Mac y no ofrece una opción para limitarlos. Aquí se usan las mismas imágenes que fija la CLI 3.8.0, por digest, en un `compose.yaml` propio con puertos en `127.0.0.1` y solo cinco servicios: PostgreSQL 17.12, Auth 2.200.0, Storage 1.112.34, Kong 2.8.1 y Mailpit 1.31.3. No se levantan Studio, Realtime, Edge Functions, PostgREST ni analítica porque el proyecto no los usa.
+La CLI oficial publica los puertos de sus contenedores en todas las interfaces de red de la Mac y no ofrece una opción para limitarlos. Aquí se usa un `compose.yaml` propio con imágenes fijadas por digest, puertos en `127.0.0.1` y solo cinco servicios. PostgreSQL 17.12, Auth 2.200.0 y Storage 1.112.34 son las que fija la CLI 3.8.0. Kong 3.9.5 y Mailpit 1.35.1 son más nuevas, porque las de la CLI tienen [vulnerabilidades corregidas después](audits/sprint-01.2.md#imágenes-docker). No se levantan Studio, Realtime, Edge Functions, PostgREST ni analítica porque el proyecto no los usa.
 
 Diferencias con el servicio alojado que esta copia no demuestra: TLS y red, límites y correo reales, rotación administrada de claves, Supavisor, copias y recuperación puntual, y rendimiento.

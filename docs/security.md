@@ -20,7 +20,8 @@ La replicación comercial usa una credencial diferente por dispositivo, guardada
 
 - **Una compilación no arranca con un .NET más antiguo que el parche de su SDK.** El error indica la versión que falta (`TargetLatestRuntimePatch` en `Directory.Build.props`).
 - **Los paquetes de Windows llevan su propio .NET.** Actualizar la PC no los corrige: hay que reconstruirlos y volver a instalarlos. Los scripts de publicación rechazan un paquete cuyo .NET no coincida con el del SDK, y el ensayo del MSI comprueba además lo instalado y el proceso en ejecución (`scripts/windows-runtime.ps1`).
-- **En una Mac,** lo normal es el [instalador oficial](https://dotnet.microsoft.com/download/dotnet/10.0), que convive con versiones anteriores. Sin permisos de administrador, y con cualquier .NET 10 ya instalado, basta extraer el archivo `.tar.gz` oficial en `.cache/dotnet`: los scripts y los comandos del SDK lo encuentran. Depurar desde VS Code sí requiere el instalador.
+- **Lo que se empaqueta coincide con los `packages.lock.json`.** Los scripts de publicación rechazan un paquete NuGet con otro contenido, dentro y fuera de GitHub Actions.
+- **En una Mac,** lo normal es el [instalador oficial](https://dotnet.microsoft.com/download/dotnet/10.0), que convive con versiones anteriores. Sin permisos de administrador, y con cualquier .NET 10 ya instalado, basta extraer el archivo `.tar.gz` oficial en `.cache/dotnet`: los scripts, los comandos del SDK y la depuración de VS Code lo usan. Lo que se ejecute a mano con `dotnet archivo.dll` usa en cambio el .NET del sistema.
 
 ## Aislamiento entre negocios
 

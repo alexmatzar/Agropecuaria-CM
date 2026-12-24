@@ -60,7 +60,7 @@ La [guía de Supabase local](docs/supabase-local.md) explica cómo abrir las API
 
 Tras login, `POST /api/admin/sync/enroll` con `{"canWrite":true,"replaceWriter":false}` registra el equipo escritor. Una réplica nueva usa `canWrite:false`. `replaceWriter:true` revoca al escritor anterior: usar únicamente como recuperación explícita, revisando antes sus ventas pendientes.
 
-VS Code incluye **Backend local (Mac)**, **Cloud.Api (Supabase local)**, el receptor de prueba y tareas para iniciar, detener y probar el entorno. Para depurar hace falta el [.NET corregido instalado en el sistema](docs/security.md#versión-de-net). La configuración se lee al arrancar; reiniciar tras cambios. Las cachés, claves y datos de desarrollo quedan excluidos de Git.
+VS Code incluye **Backend local (Mac)**, **Cloud.Api (Supabase local)**, el receptor de prueba y tareas para iniciar, detener y probar el entorno. Para depurar hace falta la extensión C# Dev Kit y el [.NET corregido](docs/security.md#versión-de-net), en `.cache/dotnet` o en el sistema. La configuración se lee al arrancar; reiniciar tras cambios. Las cachés, claves y datos de desarrollo quedan excluidos de Git.
 
 ## API local
 

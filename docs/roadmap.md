@@ -20,7 +20,7 @@ Implementado y probado: migraciones SQL verificadas, outbox hacia Cloud.Api/Post
 
 Ya están disponibles el diario de altas, la auditoría central de cambios de cuentas y la [recuperación de respaldos con operaciones pendientes](disaster-recovery.md). Las [fotos de productos](product-images.md) se comprimen y sincronizan en desarrollo. Siguen invitaciones, validación de un proyecto alojado, restauración optimizada para historiales grandes y operación administrada de copias/PITR de PostgreSQL. Mantener una sola autoridad de stock por sucursal hasta diseñar explícitamente múltiples cajas conectadas por LAN.
 
-El Sprint 01 completó en local Supabase Auth, aislamiento por fila, Storage y sincronización adaptativa, y retiró Firebase y Google. Ver [auditoría y riesgos](audits/sprint-01.md) y [validación y CI](audits/sprint-01.1.md). Lo siguiente en la nube es ensayar copias y recuperación de sus tres partes, definir SMTP e invitaciones y, con autorización, validar un proyecto alojado. Ver [presupuesto](cloud-budget.md).
+El Sprint 01 completó en local Supabase Auth, aislamiento por fila, Storage y sincronización adaptativa, y retiró Firebase y Google. Ver [auditoría y riesgos](audits/sprint-01.md), [validación y CI](audits/sprint-01.1.md) y [seguridad y entorno de desarrollo](audits/sprint-01.2.md). Lo siguiente en la nube es ensayar copias y recuperación de sus tres partes, definir SMTP e invitaciones y, con autorización, validar un proyecto alojado. Ver [presupuesto](cloud-budget.md).
 
 Incluir reportes locales y consolidados y un asistente de lectura para el piloto. Empezar con datos ficticios y respuestas simuladas, sin enviar datos a una API de IA externa.
 
@@ -47,6 +47,7 @@ Lista del responsable del proyecto al aprobar el Sprint 01 para desarrollo local
 - Proteger el primer registro del segundo factor, que hoy confía en quien tenga la contraseña temporal.
 - Recuperar de forma segura al administrador único más allá del comando de servidor actual.
 - Rotar credenciales y observar eventos de seguridad.
+- Actualizar `SQLite3MC.PCLRaw.bundle` antes de instalar en un negocio. La versión nueva puede leer mal, sin avisar, páginas que escribió la 2.6.1: exige el [procedimiento de migración](audits/sprint-01.2.md#sqlite3mc).
 
 **P2 — Rendimiento y mantenimiento**
 
@@ -54,5 +55,3 @@ Lista del responsable del proyecto al aprobar el Sprint 01 para desarrollo local
 - Limpiar con seguridad las fotos remotas huérfanas.
 - Reducir el código repetido entre `CloudReplication` y `CloudDirectory`.
 - Mantener al día las imágenes Docker del entorno local y su compatibilidad con Supabase alojado.
-- Restaurar dependencias en modo bloqueado antes de construir un MSI firmado fuera de GitHub Actions, que ya lo hace.
-- Actualizar `SQLite3MC.PCLRaw.bundle` a 2.8.0 en un cambio propio, con prueba de lectura de bases existentes. El [aviso de la versión actual](audits/sprint-01.1.md) no afecta a este proyecto.
