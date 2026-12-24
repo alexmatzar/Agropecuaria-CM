@@ -18,7 +18,7 @@ Solo en un runner/VM Windows desechable y con PowerShell elevado:
 ./scripts/test-windows-service.ps1
 ```
 
-El ensayo instala el MSI, verifica cuenta, TLS, ACL, recuperación de claves, renovación en caliente y el ciclo de [actualización con ventas pendientes](windows-updates.md). Los certificados de firma de prueba solo existen en el equipo desechable. El artefacto público de ensayo queda sin firma comercial.
+El ensayo instala el MSI, verifica cuenta, TLS, ACL, recuperación de claves, renovación en caliente y el ciclo de [actualización con ventas pendientes](windows-updates.md). Los certificados de firma de prueba solo existen en el equipo desechable. El MSI de ensayo queda sin firma comercial.
 
 ## Primera instalación de prueba
 

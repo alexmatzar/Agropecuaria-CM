@@ -12,11 +12,15 @@ La replicación comercial usa una credencial diferente por dispositivo, guardada
 
 ## Versión de .NET
 
-`global.json` fija el SDK mínimo corregido, hoy 10.0.405 con .NET 10.0.16. CI instala el último parche de esa misma serie. Para subir el mínimo tras un aviso de seguridad se cambia solo ese archivo.
+`global.json` fija el SDK mínimo corregido, hoy 10.0.405 con .NET 10.0.16. CI instala el último parche de esa misma serie. Tras un aviso de seguridad:
+
+1. Subir la versión en `global.json`.
+2. Subir en `Directory.Packages.props` los paquetes que el aviso nombre y regenerar los `packages.lock.json` con `dotnet restore --force-evaluate`.
+3. Renovar o borrar `.cache/dotnet`, si existe.
 
 - **Una compilación no arranca con un .NET más antiguo que el parche de su SDK.** El error indica la versión que falta (`TargetLatestRuntimePatch` en `Directory.Build.props`).
 - **Los paquetes de Windows llevan su propio .NET.** Actualizar la PC no los corrige: hay que reconstruirlos y volver a instalarlos. Los scripts de publicación rechazan un paquete cuyo .NET no coincida con el del SDK, y el ensayo del MSI comprueba además lo instalado y el proceso en ejecución (`scripts/windows-runtime.ps1`).
-- **En una Mac,** lo normal es el [instalador oficial](https://dotnet.microsoft.com/download/dotnet/10.0), que convive con versiones anteriores. Sin permisos de administrador, extraer el archivo `.tar.gz` oficial en `.cache/dotnet`: los scripts y los comandos del SDK lo encuentran. Depurar desde VS Code sí requiere el instalador.
+- **En una Mac,** lo normal es el [instalador oficial](https://dotnet.microsoft.com/download/dotnet/10.0), que convive con versiones anteriores. Sin permisos de administrador, y con cualquier .NET 10 ya instalado, basta extraer el archivo `.tar.gz` oficial en `.cache/dotnet`: los scripts y los comandos del SDK lo encuentran. Depurar desde VS Code sí requiere el instalador.
 
 ## Aislamiento entre negocios
 

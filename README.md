@@ -29,7 +29,7 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Una autoridad de inventario por sucursal. Réplicas de consulta y reemplazo explícito del equipo escritor por Admin.
 - Conversor de legado con informe previo, selección explícita de unidades, conciliación y publicación de una copia cifrada nueva. Historial textual y fotos originales se conservan separados de las ventas operativas nuevas.
 - Cliente HTTP y base WPF de consulta, sin acceso a SQLite ni su clave.
-- WPF con modo explícito --preview y datos ficticios para revisar la ventana sin configurar el backend. GitHub Actions produce un paquete Windows x64 autocontenido y una captura WPF real.
+- WPF con modo explícito --preview y datos ficticios para revisar la ventana sin configurar el backend. GitHub Actions construye un paquete Windows x64 autocontenido y comprueba que la ventana se dibuja.
 
 Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La sincronización comercial ya funciona entre procesos locales usando PostgreSQL; aún no hay servidor público. Las [fotos de productos](docs/product-images.md) se comprimen a WebP en el POS y se sincronizan por contenido con almacenamiento de objetos. Datos que nunca se enviaron o respaldaron fuera del equipo no se recuperan por iniciar sesión.
 
@@ -60,7 +60,7 @@ La [guía de Supabase local](docs/supabase-local.md) explica cómo abrir las API
 
 Tras login, `POST /api/admin/sync/enroll` con `{"canWrite":true,"replaceWriter":false}` registra el equipo escritor. Una réplica nueva usa `canWrite:false`. `replaceWriter:true` revoca al escritor anterior: usar únicamente como recuperación explícita, revisando antes sus ventas pendientes.
 
-VS Code incluye **Backend local (Mac)**, **Cloud.Api (Supabase local)**, el receptor de prueba y tareas para iniciar, detener y probar el entorno. La configuración se lee al arrancar; reiniciar tras cambios. Las cachés, claves y datos de desarrollo quedan excluidos de Git.
+VS Code incluye **Backend local (Mac)**, **Cloud.Api (Supabase local)**, el receptor de prueba y tareas para iniciar, detener y probar el entorno. Para depurar hace falta el [.NET corregido instalado en el sistema](docs/security.md#versión-de-net). La configuración se lee al arrancar; reiniciar tras cambios. Las cachés, claves y datos de desarrollo quedan excluidos de Git.
 
 ## API local
 
@@ -147,7 +147,7 @@ LocalApi y Cloud.Api mantienen el bloqueo de Production. HTTP loopback y los con
 
 La sincronización actual cubre altas de catálogo, ventas, descuentos, cobros, anulaciones, devoluciones, turnos, arqueos, compras, ajustes y archivo histórico convertido. Quedan pendientes la edición remota de precios, lotes o resolución de múltiples escritores offline. Un backup de un equipo enlazado elimina su credencial y queda sin autoridad de escritura; no se puede clonar para abrir una segunda caja. El proceso de recuperación compara los eventos antes de reenviar pendientes. Una venta nunca enviada y ausente de toda copia disponible no se puede reconstruir tras perder el disco.
 
-WPF compila desde Mac, pero todavía no incorpora login ni caja completa. Ejecución visual, DPAPI, instalación y hardware deben probarse en Windows. La referencia AddWindowsService no equivale a un servicio ya instalado ni genera un MSI.
+WPF compila desde Mac, pero todavía no incorpora login ni caja completa. GitHub Actions ensaya en Windows el dibujo de la ventana, DPAPI y el MSI del servicio. La aceptación en una PC física, con lector e impresora, sigue pendiente.
 
 La base antigua `.data/local.db` permanece intacta. No se migraron compras históricas, descuentos, caja, impuestos, devoluciones o impresión.
 

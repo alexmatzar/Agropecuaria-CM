@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# SDK corregido propio del proyecto, si existe (docs/security.md).
-[[ ! -x .cache/dotnet/dotnet ]] || export PATH="$PWD/.cache/dotnet:$PATH"
 export ASPNETCORE_ENVIRONMENT=Development
 export AGROPECUARIA_WORKSPACE="${AGROPECUARIA_WORKSPACE:-$PWD}"
 export NUGET_HTTP_CACHE_PATH="$PWD/.cache/nuget-http"

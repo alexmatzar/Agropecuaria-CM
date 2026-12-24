@@ -7,7 +7,7 @@ Solo Staging y datos ficticios. La cuenta virtual atiende la caja. El administra
 - Elegir una ventana de mantenimiento. Cerrar las pantallas que escriben datos. Comprobar que los cobros externos tengan recibo y guardar el último folio y el recuento de pendientes. La cola puede tener ventas sin enviar. Una restauración de equipo sin terminar sí impide crear la copia previa.
 - Guardar y probar un [respaldo separado de la PC](disaster-recovery.md). Custodiar aparte la clave externa. Tener espacio para ambos instaladores, el respaldo completo, la instalación temporal y los registros de diagnóstico.
 - Este procedimiento admite versiones con el mismo esquema SQLite v9. Un cambio de esquema exige una migración separada, ensayada con copia y conciliación. Si faltan archivos, cambia la identidad o el esquema es incompatible, el servicio no crea una base nueva.
-- El MSI de descarga pública de pruebas no lleva firma comercial. No se acepta para el canal firmado. Tampoco reutilizar una instalación 0.2.6 como si ya tuviera editor fijado. Conservar su instalación y sus datos hasta preparar la incorporación desde una distribución autenticada.
+- El MSI de ensayo que construye GitHub Actions no lleva firma comercial. No se acepta para el canal firmado. Tampoco reutilizar una instalación 0.2.6 como si ya tuviera editor fijado. Conservar su instalación y sus datos hasta preparar la incorporación desde una distribución autenticada.
 
 ## Canal de actualización firmado
 

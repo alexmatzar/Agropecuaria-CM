@@ -8,6 +8,6 @@ Un monorepositorio coordina Domain, Application, Infrastructure, Contracts, Loca
 
 La rama v2 reemplaza el árbol antiguo en esa rama; no copia bin, obj, bases, certificados ni caches. El código de v1 sigue disponible en main y en su etiqueta. No se reescribe el historial ni se usa force-push.
 
-VERSION y Directory.Build.props identifican la versión. GitHub Actions verifica backend y Windows y construye un ZIP autocontenido de vista previa. Las publicaciones preliminares adjuntan ese paquete y una captura WPF real.
+VERSION y Directory.Build.props identifican la versión. GitHub Actions verifica backend y Windows y construye un ZIP autocontenido de vista previa. La publicación preliminar v2.0.0-alpha.1 adjunta un paquete anterior que [ya no debe usarse](windows-testing.md).
 
 La instalación del negocio se actualizará mediante paquetes firmados y migraciones coordinadas en una etapa posterior. Un push no modifica automáticamente una instalación del cliente.

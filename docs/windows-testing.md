@@ -4,9 +4,9 @@ La v2 conserva backend y WPF en un repositorio. La v1 WinUI queda en main y en l
 
 ## Ver la ventana sin instalar herramientas de programación
 
-Pedir el ZIP windows-x64-preview a quien desarrolla, extraer TODA la carpeta y abrir Abrir-vista-previa.cmd. Se construye en Windows con `./scripts/publish-windows-preview.ps1`. GitHub Actions hace lo mismo en cada cambio, pero solo lo ofrece para descargar si la variable `UPLOAD_ARTIFACTS` del repositorio vale `true`.
+Pedir el ZIP windows-x64-preview a quien desarrolla, extraer TODA la carpeta y abrir Abrir-vista-previa.cmd. Para crearlo, ejecutar `./scripts/publish-windows-preview.ps1` con PowerShell 7 en Windows y comprimir la carpeta resultante. GitHub Actions lo construye en cada cambio, pero solo lo ofrece para descargar si la variable `UPLOAD_ARTIFACTS` del repositorio vale `true`.
 
-**No usar el ZIP de la publicación preliminar v2.0.0-alpha.1.** Lleva integrado .NET 10.0.13, con vulnerabilidades corregidas después.
+**No usar el ZIP de la publicación preliminar v2.0.0-alpha.1.** Lleva .NET 10.0.13, con vulnerabilidades corregidas después, y se llama igual que uno nuevo. Para distinguirlos, `ui/Agropecuaria.Desktop.Wpf.runtimeconfig.json` debe mostrar 10.0.16 o posterior.
 
 El paquete es autocontenido: incluye .NET para Windows x64. No requiere Visual Studio, VS Code, SDK, Docker, PostgreSQL o certificados. No instala servicios ni toca bases del cliente.
 
@@ -35,7 +35,7 @@ Elegir el SDK x64 para una PC Intel/AMD x64. Preferir Windows 11 actualizado. En
 dotnet test tests/Agropecuaria.Tests --filter "Category!=Supabase"
 ~~~
 
-Estas pruebas crean instalaciones temporales con datos ficticios. Comprueban SQLite cifrada, operaciones, HTTP y recuperación. La prueba DPAPI se ejecuta solo en Windows; no demuestra todavía el funcionamiento bajo la identidad futura del servicio.
+Estas pruebas crean instalaciones temporales con datos ficticios. Comprueban SQLite cifrada, operaciones, HTTP y recuperación. La prueba DPAPI se ejecuta solo en Windows. El funcionamiento bajo la identidad del servicio lo comprueba el [ensayo del MSI](windows-service.md).
 
 Supabase local y la integración de sincronización se prueban en el trabajo Linux de GitHub Actions. El trabajo Windows comprueba backend, WPF, DPAPI, publicación autocontenida y render real de la ventana. El PNG producido es una captura del árbol visual de WPF en Windows, no una maqueta dibujada en Mac.
 
@@ -45,6 +45,6 @@ La WPF conectada actual requiere una sesión local vigente y el servicio en loop
 
 El diseño final es WPF → HTTPS local → Agropecuaria.LocalApi como servicio Windows → SQLite cifrada. El servicio se ocupa de las ventas y sincronización; Cloud.Api/PostgreSQL se ejecutarán fuera de la PC y las credenciales administrativas de Supabase nunca se entregarán a WPF.
 
-AddWindowsService ya existe en el host, pero la instalación protegida no está terminada. Antes del piloto faltan identidad dedicada, DPAPI bajo esa identidad, ACL, certificado TLS, instalador/actualizaciones, logs y pruebas en Windows limpio. Production permanece bloqueado. No registrar a mano el ejecutable de desarrollo como LocalSystem para simular una instalación terminada.
+El [servicio, su identidad, permisos, TLS e instalador](windows-service.md) se ensayan en un runner desechable de GitHub. Antes del piloto faltan la firma comercial y la aceptación en una PC física limpia. Production permanece bloqueado. No registrar a mano el ejecutable de desarrollo como LocalSystem para simular una instalación terminada.
 
 Después de completar backend/despliegue se migrarán las pantallas y se probarán lector, impresión, ventas, cortes de red, reinicio, actualización y recuperación con una copia del negocio.
