@@ -1,6 +1,7 @@
 {
   "version": "0.2.0",
   // DOTNET_ROOT apunta al SDK del proyecto (docs/security.md). Si esa carpeta no existe, .NET usa el instalado en el sistema.
+  // En Windows, los archivos de "program" terminan en .exe.
   "configurations": [
     {
       "name": "Backend local (Mac)", "type": "coreclr", "request": "launch",
