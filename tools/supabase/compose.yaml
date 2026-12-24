@@ -1,5 +1,6 @@
 # Supabase local mínimo para Agropecuaria CM: PostgreSQL, Auth, Storage, puerta HTTP y correo de prueba.
-# Se usan las imágenes que fija la CLI oficial 3.8.0. La CLI en Docker publica siempre en 0.0.0.0
+# PostgreSQL, Auth y Storage usan las imágenes que fija la CLI oficial 3.8.0. Kong y Mailpit son más nuevas: las que
+# fija la CLI tienen vulnerabilidades corregidas después (docs/audits/sprint-01.2.md). La CLI en Docker publica siempre en 0.0.0.0
 # (docs/supabase-local.md), por eso los puertos se enlazan aquí a 127.0.0.1 de forma explícita.
 # Lo ejecuta scripts/supabase-local.sh; los valores ${...} son aleatorios y viven en .data/supabase/<entorno>/.
 x-common: &common
@@ -86,6 +87,7 @@ services:
 
   storage:
     <<: *common
+    cap_drop: [ALL] # La imagen corre como root.
     image: ghcr.io/supabase/storage-api:v1.112.34@sha256:5a951027bf9999b78d88f27a4580bcbcfd3976e0191d9170fb210f7a80b658df
     depends_on: { db: { condition: service_healthy } }
     environment:
@@ -114,7 +116,7 @@ services:
 
   gateway:
     <<: *common
-    image: ghcr.io/supabase/kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
+    image: docker.io/library/kong:3.9.5@sha256:f39e2df1b00f104c8c430f423e6753b669a901da7bb420803524dafdf6594683
     ports: ["127.0.0.1:${API_PORT}:8000"]
     environment:
       KONG_DATABASE: "off"
@@ -123,6 +125,7 @@ services:
       KONG_NGINX_WORKER_PROCESSES: 1
       KONG_ADMIN_LISTEN: "off"
       KONG_PROXY_ACCESS_LOG: "off"
+      KONG_ANONYMOUS_REPORTS: "off"
     volumes: ["${STATE}/kong.yml:/home/kong/kong.yml:ro"]
     healthcheck:
       test: [CMD, kong, health]
@@ -132,7 +135,8 @@ services:
 
   mail:
     <<: *common
-    image: ghcr.io/supabase/mailpit:v1.31.3@sha256:ed9b00c609e77e99c79b93f1178255ebc271868920f2c69a8d166bd5634ed10d
+    cap_drop: [ALL] # La imagen corre como root.
+    image: ghcr.io/axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     ports: ["127.0.0.1:${MAIL_PORT}:8025"]
 
 volumes:
