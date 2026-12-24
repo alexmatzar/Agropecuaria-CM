@@ -22,7 +22,8 @@ services:
       PGDATABASE: postgres
       POSTGRES_DB: postgres
       JWT_EXP: 3600
-    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf]
+    # La imagen registra el texto del DDL, y con él las contraseñas que asigna al inicializar.
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, log_statement=none]
     volumes:
       - db-data:/var/lib/postgresql/data
       - db-config:/etc/postgresql-custom
@@ -72,7 +73,7 @@ services:
       GOTRUE_SMTP_PORT: 1025
       GOTRUE_SMTP_ADMIN_EMAIL: no-responder@example.test
       GOTRUE_SMTP_SENDER_NAME: Agropecuaria CM (pruebas)
-      GOTRUE_SMTP_MAX_FREQUENCY: 1s
+      GOTRUE_SMTP_MAX_FREQUENCY: 60s
       GOTRUE_RATE_LIMIT_EMAIL_SENT: ${AUTH_LIMIT}
       GOTRUE_RATE_LIMIT_TOKEN_REFRESH: ${AUTH_LIMIT}
       GOTRUE_RATE_LIMIT_OTP: ${AUTH_LIMIT}

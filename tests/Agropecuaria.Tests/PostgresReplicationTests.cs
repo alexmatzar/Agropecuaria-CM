@@ -356,7 +356,10 @@ public sealed class PostgresReplicationTests : IDisposable
         Assert.Null(cloud.Authenticate(Guid.NewGuid(), owner.StoreId, identity.DeviceId, registration.Secret));
         Assert.Null(cloud.Authenticate(owner.TenantId, Guid.NewGuid(), identity.DeviceId, registration.Secret));
         Assert.Null(cloud.Authenticate(owner.TenantId, owner.StoreId, identity.DeviceId, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
-        Assert.Throws<AccessDenied>(() => cloud.Accept(actor, Events()[0] with { TenantId = Guid.NewGuid() }));
+        var first = Events()[0];
+        Assert.Throws<AccessDenied>(() => cloud.Accept(actor, first with { TenantId = Guid.NewGuid() }));
+        Assert.Throws<AccessDenied>(() => cloud.Accept(actor, first with { StoreId = Guid.NewGuid() }));
+        Assert.Throws<OperationConflict>(() => cloud.Pull(actor, 1, 50)); // A cursor ahead of the server is never answered as "nothing new".
         cloud.Revoke(owner, identity.DeviceId); Assert.Null(Actor(registration));
         Assert.Throws<AccessDenied>(() => cloud.Pull(actor, 0, 100));
     }

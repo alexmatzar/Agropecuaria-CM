@@ -30,7 +30,7 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
     {
         if (response.StatusCode == HttpStatusCode.Unauthorized) return response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Device");
         try { return (await response.Content.ReadFromJsonAsync<JsonElement>(ct)).TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == "access_denied"; }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) { return false; }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { return false; }
     }
     private const string Unavailable = "La nube de datos no está disponible.";
     private static DeliveryOutcome Outcome(HttpStatusCode status) => status switch
@@ -50,7 +50,7 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
             return ack?.EventId == envelope.EventId ? DeliveryOutcome.Accepted : DeliveryOutcome.Rejected;
         }
         catch (CloudIdentityRejected) { return DeliveryOutcome.Unauthorized; }
-        catch (JsonException) { return DeliveryOutcome.Rejected; }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { return DeliveryOutcome.Rejected; }
     }
     public async Task<CloudChangePage> PullAsync(long after, CancellationToken ct)
     {
@@ -64,6 +64,6 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
             }
             return await response.Content.ReadFromJsonAsync<CloudChangePage>(ct) ?? throw new ReplicationRejected();
         }
-        catch (JsonException) { throw new ReplicationRejected(); }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { throw new ReplicationRejected(); }
     }
 }

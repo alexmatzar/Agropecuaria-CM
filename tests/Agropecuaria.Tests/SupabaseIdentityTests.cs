@@ -59,7 +59,7 @@ public sealed class SupabaseIdentityTests : IDisposable
         Assert.Equal(wrong, await Rejected(() => terminal.SignInAsync("not an email", Password, default)));
         var tokens = await terminal.SignInAsync(email, Password, default);
         await Admin(HttpMethod.Put, "admin/users/" + subject, new { ban_duration = "1h" });
-        Assert.False(await accounts.SessionIsActiveAsync(tokens.AccessToken, default));
+        Assert.False((await accounts.SessionAsync(tokens.AccessToken, default)).Active);
         Assert.Equal(CloudIdentityRejected.Revoked, await Rejected(() => terminal.RefreshAsync(tokens.RefreshToken, default)));
         Assert.Equal(CloudIdentityRejected.Revoked, await Rejected(() => terminal.SignInAsync(email, Password, default)));
         await Assert.ThrowsAsync<CloudAccountConflict>(() => accounts.EnsureAsync(principal, email, Password, default)); // Not silently reused.
@@ -84,7 +84,7 @@ public sealed class SupabaseIdentityTests : IDisposable
         using var losing = new HttpClient(new DropResponse());
         await Assert.ThrowsAsync<CloudUnavailable>(() => Terminal(losing).RefreshAsync(parallel[0].RefreshToken, default)); // Rotated, answer lost.
         var recovered = await terminal.RefreshAsync(parallel[0].RefreshToken, default);
-        Assert.True(await accounts.SessionIsActiveAsync(recovered.AccessToken, default));
+        Assert.True((await accounts.SessionAsync(recovered.AccessToken, default)).Active);
         await Task.Delay(TimeSpan.FromSeconds(11)); // Past the documented reuse interval.
         Assert.Equal(CloudIdentityRejected.Expired, await Rejected(() => terminal.RefreshAsync(first.RefreshToken, default)));
         Assert.Equal(CloudIdentityRejected.Expired, await Rejected(() => terminal.RefreshAsync("AMf-old-firebase-refresh-token", default)));
@@ -98,12 +98,16 @@ public sealed class SupabaseIdentityTests : IDisposable
         await terminal.RequestRecoveryAsync("nobody-" + email, default); // Same answer for an unknown address.
         await terminal.RequestRecoveryAsync(email, default);
         var code = await TestIdentity.RecoveryCode(email);
+        // Only an address with an account reaches the limit of messages. The terminal must not tell the difference.
+        Assert.Equal("over_email_send_rate_limit", (await Admin(HttpMethod.Post, "recover", new { email }, "PUBLISHABLE_KEY")).GetProperty("code").GetString());
+        await terminal.RequestRecoveryAsync(email, default); await terminal.RequestRecoveryAsync("nobody-" + email, default);
         var wrong = code == "12345678" ? "87654321" : "12345678";
         Assert.Equal(CloudIdentityRejected.WrongRecoveryCode, await Rejected(() => terminal.RecoverAsync(new(email, wrong, Other), default)));
         Assert.Equal(CloudIdentityRejected.WrongRecoveryCode, await Rejected(() => terminal.RecoverAsync(new("nobody-" + email, code, Other), default)));
         await Assert.ThrowsAsync<RuleViolation>(() => terminal.RecoverAsync(new(email, code, "short"), default)); // Checked before spending the code.
-        await terminal.RecoverAsync(new(email, code, Other), default);
-        Assert.False(await accounts.SessionIsActiveAsync(before.AccessToken, default));
+        using var deaf = new HttpClient(new NoLogout()); // The password changes even if closing the temporary session fails.
+        await Terminal(deaf).RecoverAsync(new(email, code, Other), default);
+        Assert.False((await accounts.SessionAsync(before.AccessToken, default)).Active);
         Assert.Equal(CloudIdentityRejected.InvalidCredentials, await Rejected(() => terminal.SignInAsync(email, Password, default)));
         await terminal.SignInAsync(email, Other, default);
         Assert.Equal(CloudIdentityRejected.WrongRecoveryCode, await Rejected(() => terminal.RecoverAsync(new(email, code, Password), default)));
@@ -133,9 +137,12 @@ public sealed class SupabaseIdentityTests : IDisposable
         await terminal.SignInAsync(email, Password, default); // The mailbox alone did not change anything.
 
         await accounts.ResetPasswordAsync(subject, Other, default);
-        Assert.False(await accounts.SessionIsActiveAsync(strong.AccessToken, default));
+        Assert.False((await accounts.SessionAsync(strong.AccessToken, default)).Active);
         await accounts.RemoveFactorsAsync(subject, default); await accounts.RemoveFactorsAsync(subject, default);
         Assert.False((await terminal.SignInAsync(email, Other, default)).HasMfa);
+        // The provider reads 72 bytes: the same limit that CloudPassword announces.
+        await accounts.ResetPasswordAsync(subject, new string('ñ', 36), default); await terminal.SignInAsync(email, new string('ñ', 36), default);
+        await Assert.ThrowsAsync<CloudUnavailable>(() => accounts.ResetPasswordAsync(subject, new string('ñ', 37), default));
     }
 
     [Theory]
@@ -144,14 +151,20 @@ public sealed class SupabaseIdentityTests : IDisposable
     [InlineData(403, "<html>Portal cautivo</html>")]
     [InlineData(401, "{\"message\":\"Invalid API key\"}")]
     [InlineData(200, "<html>Portal cautivo</html>")]
+    [InlineData(200, "<html>Portal con charset inexistente</html>")]
     [InlineData(200, "{}")]
     public async Task UnrecognizedAnswersAreOutagesAndNeverRevocations(int status, string body)
     {
         using var client = new HttpClient(new Answer((HttpStatusCode)status, body));
         var error = await Assert.ThrowsAsync<CloudUnavailable>(() => Terminal(client).RefreshAsync("token", default));
         Assert.Equal(CloudUnavailable.Identity, error.Code);
-        // The server-side check reads only the status of a successful answer, so it is exercised with the failures.
-        if (status != 200) await Assert.ThrowsAsync<CloudUnavailable>(() => new SupabaseAccounts(new(client, new Uri(TestStack.Url), "sb_secret_x")).SessionIsActiveAsync("token", default));
+        if (body == "{}" && status == 200) return;
+        // A page with status 200 must never read as "password changed" or "account created".
+        var server = new SupabaseAccounts(new(client, new Uri(TestStack.Url), "sb_secret_x"));
+        await Assert.ThrowsAsync<CloudUnavailable>(() => server.ResetPasswordAsync("subject", Password, default));
+        await Assert.ThrowsAsync<CloudUnavailable>(() => server.ChangePasswordAsync("token", Password, Other, default));
+        await Assert.ThrowsAsync<CloudUnavailable>(() => server.EnsureAsync(principal, email, Password, default));
+        await Assert.ThrowsAsync<CloudUnavailable>(() => new SupabaseAccounts(new(client, new Uri(TestStack.Url), "sb_secret_x")).SessionAsync("token", default));
     }
 
     [Fact]
@@ -175,9 +188,19 @@ public sealed class SupabaseIdentityTests : IDisposable
             response.Dispose(); throw new HttpRequestException("Response lost after the server processed it");
         }
     }
+    private sealed class NoLogout() : DelegatingHandler(new HttpClientHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            request.RequestUri!.AbsolutePath.EndsWith("/logout", StringComparison.Ordinal) ? throw new HttpRequestException("Unreachable") : base.SendAsync(request, ct);
+    }
     private sealed class Answer(HttpStatusCode status, string body, TimeSpan delay = default) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        { await Task.Delay(delay, ct); return new(status) { Content = new StringContent(body, Encoding.UTF8, body[0] == '<' ? "text/html" : "application/json") }; }
+        {
+            await Task.Delay(delay, ct);
+            var content = new StringContent(body, Encoding.UTF8, body[0] == '<' ? "text/html" : "application/json");
+            if (body.Contains("charset")) content.Headers.ContentType!.CharSet = "unknown";
+            return new(status) { Content = content };
+        }
     }
 }

@@ -41,7 +41,7 @@ Supabase local y la integración de sincronización se prueban en el trabajo Lin
 
 La WPF conectada actual requiere una sesión local vigente y el servicio en loopback; la pantalla de login está pendiente. Clonar el repositorio no copia usuarios, claves ni datos: .data y .cache están excluidos.
 
-El diseño final es WPF → HTTPS local → Agropecuaria.LocalApi como servicio Windows → SQLite cifrada. El servicio se ocupa de las ventas y sincronización; Cloud.Api/PostgreSQL se ejecutarán fuera de la PC y las credenciales Admin SDK nunca se entregarán a WPF.
+El diseño final es WPF → HTTPS local → Agropecuaria.LocalApi como servicio Windows → SQLite cifrada. El servicio se ocupa de las ventas y sincronización; Cloud.Api/PostgreSQL se ejecutarán fuera de la PC y las credenciales administrativas de Supabase nunca se entregarán a WPF.
 
 AddWindowsService ya existe en el host, pero la instalación protegida no está terminada. Antes del piloto faltan identidad dedicada, DPAPI bajo esa identidad, ACL, certificado TLS, instalador/actualizaciones, logs y pruebas en Windows limpio. Production permanece bloqueado. No registrar a mano el ejecutable de desarrollo como LocalSystem para simular una instalación terminada.
 

@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using Agropecuaria.Application;
+using Agropecuaria.Cloud.Infrastructure;
 using Agropecuaria.Contracts;
+using Agropecuaria.Infrastructure;
 using Xunit;
 
 namespace Agropecuaria.Tests;
@@ -55,6 +58,34 @@ public sealed class CloudIntegrationTests
         await Synchronized(replica.Http);
         Assert.Equal(HttpStatusCode.NotFound, (await replica.Http.GetAsync($"api/products/{ids[0]}/image")).StatusCode);
         Assert.Equal(original, await replica.Http.GetByteArrayAsync($"api/products/{ids[1]}/image"));
+    }
+
+    [Fact]
+    public async Task CentralImageRouteRefusesWrongTypeSizeAndContentAndReportsAMissingObject()
+    {
+        using var demo = new IdentityIntegrationTests.Demo(); var path = Directory.CreateTempSubdirectory("agro-image-route-");
+        var owner = demo.Database.Bootstrap(tenant: demo.Identity.TenantId, store: demo.Identity.StoreId);
+        var cloud = new CloudReplication(demo.Database.Open);
+        var device = cloud.Register(owner, new(demo.Identity.DeviceId, true, false, false, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
+        var photo = ImageCodec.Compress(ProductImageTests.Sample(), "image/png");
+        // The reference arrives as an ordinary event; the object does not.
+        var store = new SqlitePosStore(Path.Combine(path.FullName, "pos.db"), demo.Identity, RandomNumberGenerator.GetBytes(32)); store.Initialize();
+        var admin = CashFixture.Login(store, demo.Identity, owner.Id, "Admin", owner.Uid, owner.View.Username);
+        var product = store.CreateProduct(new(Guid.NewGuid(), Guid.NewGuid(), "Producto", "Count", "Piece", 1, [new("Piece", 100)]));
+        var hash = store.ChangeImage(product.Id, Guid.NewGuid(), photo, admin).Hash!;
+        foreach (var pending in store.ReadPending(10)) cloud.Accept(cloud.Authenticate(owner.TenantId, owner.StoreId, device.DeviceId, device.Secret)!, pending);
+        path.Delete(true);
+        demo.StartAuthority(); await demo.WaitForAuthorityAsync();
+        using var http = new HttpClient { BaseAddress = new Uri($"{demo.AuthorityUrl}v1/tenants/{owner.TenantId}/stores/{owner.StoreId}/devices/{device.DeviceId}/replication/images/") };
+        http.DefaultRequestHeaders.Authorization = new("Device", device.Secret);
+        async Task<HttpStatusCode> Put(byte[] bytes, string type) { using var body = ProductImageTests.Body(bytes, type); return (await http.PutAsync(hash, body)).StatusCode; }
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, await Put(photo, "image/png"));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, await Put(new byte[ProductImages.MaxBytes + 1], "image/webp"));
+        Assert.Equal(HttpStatusCode.BadRequest, await Put([.. photo[..^1], (byte)(photo[^1] ^ 1)], "image/webp"));
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(hash)).StatusCode); // Referenced, never uploaded.
+        Assert.Equal(0, await StoredObjects(demo.Identity));
+        Assert.Equal(HttpStatusCode.OK, await Put(photo, "image/webp"));
+        Assert.Equal(photo, await http.GetByteArrayAsync(hash));
     }
 
     private static async Task<long> StoredObjects(InstallationIdentity store)

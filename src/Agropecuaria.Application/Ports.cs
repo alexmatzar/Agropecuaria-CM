@@ -78,7 +78,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
         catch (CloudIdentityRejected) { return Stop(DeliveryOutcome.Unauthorized); }
         catch (ReplicationRejected) { return Stop(DeliveryOutcome.Rejected); }
         catch (Exception ex) when (ex is Agropecuaria.Domain.RuleViolation or Agropecuaria.Domain.OperationConflict or System.Text.Json.JsonException or OverflowException)
-        { Set("AttentionRequired", "integrity_error"); return new(false); } // Received data contradicts the local ledger.
+        { MembersChanged.Raise(); Set("AttentionRequired", "integrity_error"); return new(false); } // Received data contradicts the local ledger.
         finally { gate.Release(); }
     }
 
@@ -116,6 +116,8 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
     private SyncRun Stop(DeliveryOutcome outcome)
     {
         if (outcome == DeliveryOutcome.Unauthorized && transport is IChangeTransport) replica?.SuspendWrites();
+        // No pull follows a rejected event, and a deactivated operator is one reason to reject it.
+        if (outcome == DeliveryOutcome.Rejected) MembersChanged.Raise();
         Set(outcome == DeliveryOutcome.Unavailable ? "Offline" : "AttentionRequired", outcome switch
         {
             DeliveryOutcome.Unauthorized => "device_revoked", DeliveryOutcome.Unavailable => CloudUnavailable.Authority, _ => "sync_rejected"

@@ -24,7 +24,7 @@ if (!existsSync(env)) {
   };
   const values = {
     API_PORT: port + 1, DB_PORT: port + 2, MAIL_PORT: port + 4,
-    // Las pruebas repiten inicios de sesión desde una sola IP; desarrollo conserva límites realistas.
+    // Valor alto para las pruebas. En local todo llega desde una IP, así que estos límites no representan los de un proyecto alojado.
     AUTH_LIMIT: kind === 'test' ? 10000 : 150, JWT_EXPIRY: 3600,
     POSTGRES_PASSWORD: secret(), POS_OWNER_PASSWORD: secret(), POS_APP_PASSWORD: secret(), JWT_SECRET: secret(),
     PUBLISHABLE_KEY: `sb_publishable_${secret()}`, SECRET_KEY: `sb_secret_${secret()}`,
@@ -43,7 +43,7 @@ writeFileSync(gateway, template.replace(/@(\w+)@/g, (_, name) => values[name]));
 chmodSync(gateway, 0o644);
 
 // Configuración de cada proceso .NET, también para VS Code. El equipo de caja no recibe claves administrativas
-// y el servidor no recibe pos_owner, reservado a migraciones y altas de negocio.
+// y el servidor no recibe pos_owner, reservado a migraciones y a los comandos del operador del servidor.
 const url = `http://127.0.0.1:${values.API_PORT}/`;
 const database = (user, password) => `Host=127.0.0.1;Port=${values.DB_PORT};Database=postgres;Username=${user};Password=${password};Search Path=pos;SSL Mode=Disable`;
 for (const [name, entries] of Object.entries({

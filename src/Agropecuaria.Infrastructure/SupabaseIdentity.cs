@@ -14,6 +14,8 @@ internal static class CloudHttp
     public static CloudUnavailable Unreachable(string service, string message, Exception? cause = null) =>
         !NetworkInterface.GetIsNetworkAvailable() || cause is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError }
             ? new("Sin conexión a internet.", code: CloudUnavailable.NoInternet) : new(message, code: service);
+    // Not JSON, or a page whose declared charset does not exist.
+    public static bool Unreadable(Exception ex) => ex is JsonException or InvalidOperationException or NotSupportedException;
     public static TimeSpan? RetryAfter(HttpResponseMessage response) =>
         response.Headers.RetryAfter is { } asked ? asked.Delta ?? asked.Date - DateTimeOffset.UtcNow : null;
 }
@@ -21,7 +23,7 @@ internal static class CloudHttp
 // Runs on the POS with the publishable key only. That key identifies the project and grants nothing by itself.
 public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publishableKey, TimeProvider? time = null) : IIdentityProvider
 {
-    private const string Message = "El proveedor de identidad no está disponible.";
+    private const string Message = "El proveedor de identidad no está disponible.", MailLimit = "over_email_send_rate_limit";
 
     public async Task<IdentityTokens> SignInAsync(string email, string password, CancellationToken ct)
     {
@@ -64,12 +66,17 @@ public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publi
     }
     public Task SignOutAsync(string accessToken, CancellationToken ct) => Send(HttpMethod.Post, "logout?scope=local", null, accessToken, ct);
 
-    // The answer is the same whether or not the address has an account.
-    public Task RequestRecoveryAsync(string email, CancellationToken ct) => !System.Net.Mail.MailAddress.TryCreate(email, out _) ? throw new RuleViolation("Correo inválido.") : Send(HttpMethod.Post, "recover", new { email }, null, ct);
+    // The answer is the same whether or not the address has an account. Only a real account reaches the limit of messages.
+    public async Task RequestRecoveryAsync(string email, CancellationToken ct)
+    {
+        if (!System.Net.Mail.MailAddress.TryCreate(email, out _)) throw new RuleViolation("Correo inválido.");
+        try { await Send(HttpMethod.Post, "recover", new { email }, null, ct); }
+        catch (CloudUnavailable ex) when (ex.Code == MailLimit) { }
+    }
 
     public async Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct)
     {
-        if (request.NewPassword is null || request.NewPassword.Length is < 15 or > 128) throw new RuleViolation("La contraseña requiere entre 15 y 128 caracteres.");
+        CloudPassword.Validate(request.NewPassword);
         var session = Tokens(await Send(HttpMethod.Post, "verify", new { type = "recovery", email = request.Email, token = request.Code }, null, ct, CloudIdentityRejected.WrongRecoveryCode));
         try
         {
@@ -77,7 +84,12 @@ public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publi
             if (session.HasMfa) session = await VerifyMfaAsync(session.AccessToken, request.MfaCode ?? throw new StepUpRequired(StepUpRequired.Mfa), ct);
             await Send(HttpMethod.Put, "user", new { password = request.NewPassword }, session.AccessToken, ct); // Also closes every other session.
         }
-        finally { await SignOutAsync(session.AccessToken, ct); }
+        finally
+        {
+            // Best effort: the password may already be changed, and this failure must not hide that.
+            try { await SignOutAsync(session.AccessToken, ct); }
+            catch (Exception ex) when (ex is CloudUnavailable or CloudIdentityRejected) { }
+        }
     }
 
     private IdentityTokens Tokens(JsonElement body)
@@ -112,7 +124,7 @@ public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publi
                 CloudHttp.RetryAfter(response), malformed);
         }
         catch (HttpRequestException ex) { throw CloudHttp.Unreachable(CloudUnavailable.Identity, Message, ex); }
-        catch (JsonException) { throw new CloudUnavailable(Message, code: CloudUnavailable.Identity); }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { throw new CloudUnavailable(Message, code: CloudUnavailable.Identity); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw CloudHttp.Unreachable(CloudUnavailable.Identity, Message); }
     }
     // Only documented, definitive codes end a session. A proxy page, a rate limit or an unknown error is an outage.
@@ -128,6 +140,7 @@ public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publi
         "weak_password" => new RuleViolation("El proveedor de identidad rechazó la contraseña por débil."),
         "same_password" => new RuleViolation("La contraseña nueva debe ser distinta."),
         "validation_failed" when malformed != null => new CloudIdentityRejected(malformed),
+        MailLimit => new CloudUnavailable(Message, retryAfter, MailLimit),
         _ => new CloudUnavailable(Message, retryAfter, CloudUnavailable.Identity)
     };
 }

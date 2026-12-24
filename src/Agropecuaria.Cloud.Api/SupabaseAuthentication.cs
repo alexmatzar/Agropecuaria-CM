@@ -40,12 +40,13 @@ internal static class SupabaseAuthentication
                     if (!Guid.TryParse(token.FindFirstValue("sub"), out var subject) || !Guid.TryParse(token.FindFirstValue("session_id"), out _) ||
                         token.FindFirstValue("role") != "authenticated" || !string.Equals(token.FindFirstValue("is_anonymous"), "false", StringComparison.OrdinalIgnoreCase))
                     { context.Fail("Token sin identidad de usuario."); return; }
-                    if (!await accounts.SessionIsActiveAsync(UserToken(context.HttpContext), context.HttpContext.RequestAborted))
-                    { context.Fail("Sesión cerrada o cuenta bloqueada."); return; }
+                    var session = await accounts.SessionAsync(UserToken(context.HttpContext), context.HttpContext.RequestAborted);
+                    if (!session.Active) { context.Fail("Sesión cerrada o cuenta bloqueada."); return; }
+                    // Supabase keeps "aal2" in sessions that were open when an administrator removed the factor.
                     // Permissions come only from the internal principal. Provider metadata and roles are ignored.
                     var claims = new List<Claim>
                     {
-                        new(Assurance, token.FindFirstValue("aal") ?? "aal1"),
+                        new(Assurance, session.HasFactor && token.FindFirstValue("aal") is { } level ? level : "aal1"),
                         new(StrongAt, StrongAuthentication(token).ToString(CultureInfo.InvariantCulture))
                     };
                     if (directory.Principal(subject.ToString()) is { } principal) claims.Add(new(ClaimTypes.NameIdentifier, principal));

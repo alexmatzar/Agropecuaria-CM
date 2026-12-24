@@ -34,6 +34,7 @@ bash scripts/supabase-local.sh migrate
 | `measure [ventas]` | Repite las mediciones de [sincronización](sync-performance.md), unos cinco minutos |
 | `psql [argumentos]` | Consola administrativa de PostgreSQL |
 | `bootstrap-owner`, `link-identities` | Primer propietario y vínculo de cuentas anteriores ([migración](supabase-migration.md)) |
+| `reset-admin-mfa` | Retira el segundo factor del [único administrador](cloud-identity.md#segundo-factor-y-recuperación). Más cómodo con `cloud-dev.sh reset-admin-mfa` |
 | `exec <comando>` | Ejecuta un proceso con la configuración de Cloud.Api |
 
 El correo de recuperación llega a Mailpit, `http://127.0.0.1:56424`. No sale de la Mac.
@@ -67,7 +68,17 @@ TOKEN=$(node tools/supabase/demo.mjs login "$DEMO" admin)
 curl -s "$API/api/products" -H "Authorization: Bearer $TOKEN"
 ```
 
-Para usar una instalación propia en vez de la semilla: `bash scripts/setup-security.sh`, `bash scripts/cloud-dev.sh bootstrap-owner`, `authority` y `api-cloud`. Una segunda instalación se vincula con `bash scripts/cloud-dev.sh enroll`.
+Para usar una instalación propia en vez de la semilla, en una terminal nueva o tras `unset AGROPECUARIA_WORKSPACE`: `bash scripts/setup-security.sh`, `bash scripts/cloud-dev.sh bootstrap-owner`, `authority` y `api-cloud`.
+
+Una segunda instalación en la misma Mac usa otra carpeta de trabajo y otro puerto. Los guiones respetan `AGROPECUARIA_WORKSPACE`:
+
+```bash
+export AGROPECUARIA_WORKSPACE="$HOME/caja-2" LocalApi__Port=5190
+mkdir -p "$AGROPECUARIA_WORKSPACE"
+bash scripts/setup-security.sh
+bash scripts/cloud-dev.sh enroll
+bash scripts/cloud-dev.sh api-cloud
+```
 
 ## Usuarios y permisos
 
@@ -116,7 +127,7 @@ Requiere sesión de administrador en el equipo escritor. Los objetos centrales s
 
 `bash scripts/supabase-local.sh stop` detiene los contenedores y conserva los datos; `start` los retoma. Tras reiniciar la Mac hay que ejecutar `start`: ningún contenedor arranca solo.
 
-Conservar juntos los volúmenes `agropecuaria-cm-dev_*` y `.data/supabase/dev/`. Si falta la carpeta, `start` se detiene en lugar de reemplazar datos. Restaurar `stack.env` desde una copia lo resuelve. Si los datos no importan, eliminar los volúmenes a mano con Docker es una decisión de quien usa el equipo; el script no lo hace.
+Conservar juntos los volúmenes `agropecuaria-cm-dev_*` y `.data/supabase/dev/`. Si falta la carpeta, `start` se detiene en lugar de reemplazar datos. Restaurar `stack.env` desde una copia lo resuelve. Si se movió o renombró la carpeta del repositorio, devolverla a su ruta original: los contenedores están etiquetados con ella. Si los datos no importan, eliminar los volúmenes a mano con Docker es una decisión de quien usa el equipo; el script no lo hace.
 
 Una copia del entorno necesita dos partes: PostgreSQL y archivos de Storage. Una exportación de la base no incluye las fotos. Los pendientes de una caja solo existen en su base local y en sus [respaldos](disaster-recovery.md).
 

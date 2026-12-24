@@ -25,9 +25,9 @@ public sealed class CloudAccountsService(ICloudProvisioningJournal journal, IClo
     {
         if (request.OperationId is null || request.OperationId == Guid.Empty) throw new RuleViolation("OperationId es requerido para crear una cuenta.");
         if (request.Username is null || request.Username.Length > 254 || !MailAddress.TryCreate(request.Username, out var email) || email.Address != request.Username ||
-            string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 100 || request.Role is not ("Admin" or "Cashier" or "Viewer") ||
-            request.TemporaryPassword is null || request.TemporaryPassword.Length is < 15 or > 128 || string.IsNullOrWhiteSpace(request.TemporaryPassword))
-            throw new RuleViolation("Cuenta o contraseña temporal inválida.");
+            string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 100 || request.Role is not ("Admin" or "Cashier" or "Viewer"))
+            throw new RuleViolation("Correo, nombre o rol inválido.");
+        CloudPassword.Validate(request.TemporaryPassword);
         var normalized = request with { Username = email.Address.ToLowerInvariant(), DisplayName = request.DisplayName.Trim() };
         var ticket = journal.PrepareUser(actor, normalized);
         if (ticket.Completed != null) return ticket.Completed;

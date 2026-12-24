@@ -12,7 +12,7 @@ Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para 
 
 ## Configurar los respaldos
 
-Aplicar primero la [migración central 008](../src/Agropecuaria.Cloud.Infrastructure/Migrations/008_product_images.sql). Al iniciar la versión actual, SQLite se actualiza a v9. Conservar la instalación y copias anteriores. La herramienta de recuperación admite manifiestos autenticados v2 de los esquemas v8 y v9. Tras actualizar, generar y comprobar una copia nueva desde la instalación original. Una copia anterior sin autenticación necesita revisión separada.
+Aplicar primero las migraciones centrales hasta la [009](../src/Agropecuaria.Cloud.Infrastructure/Migrations/009_isolation.sql). Al iniciar la versión actual, SQLite se actualiza a v9. Conservar la instalación y copias anteriores. La herramienta de recuperación admite manifiestos autenticados v2 de los esquemas v8 y v9. Tras actualizar, generar y comprobar una copia nueva desde la instalación original. Una copia anterior sin autenticación necesita revisión separada.
 
 El servicio revisa el estado al arrancar y cada cinco minutos. Con cambios escribe una copia completa en `.data/backups/pos-<id>`. Se conservan por defecto las 24 versiones más recientes de este dispositivo. Son versiones, no días. En reposo omite la creación si los indicadores de operaciones, cola, confirmaciones, cursor, auditoría y archivos históricos permanecen iguales. El respaldo se ejecuta fuera de la transacción de venta. Presupuestar espacio para las versiones, el respaldo en curso, la verificación y la base restaurada.
 
@@ -84,7 +84,7 @@ Mientras falten una autoridad y un Supabase con HTTPS, Windows permite probar el
 
 ### Comandos de desarrollo en Mac
 
-Para el origen y el destino usar espacios de trabajo independientes, cada uno con su configuración y frase maestra por canal seguro. `scripts/security.sh` toma la raíz de su propio repositorio. En el destino preparar la identidad de la sucursal y la clave nueva antes de la importación.
+Para el origen y el destino usar espacios de trabajo independientes, cada uno con su configuración y frase maestra por canal seguro. `scripts/security.sh` usa la carpeta de `AGROPECUARIA_WORKSPACE` y, sin ella, la raíz de su repositorio. En el destino preparar la identidad de la sucursal y la clave nueva antes de la importación.
 
 ```bash
 # Origen

@@ -25,6 +25,7 @@ public sealed partial class SqlitePosStore
     public LoginResult BeginCloudSession(CloudGrant grant, string refreshToken)
     {
         ValidateGrant(grant);
+        if (!ClockAgrees(grant)) throw WrongClock();
         using var connection = Open(); using var transaction = connection.BeginTransaction();
         CacheGrant(connection, transaction, grant);
         // One interactive operator per terminal: only a successful online login switches the account.
@@ -82,6 +83,7 @@ public sealed partial class SqlitePosStore
         using var connection = Open(); using var transaction = connection.BeginTransaction();
         if (Scalar(connection, transaction, "SELECT token_hash FROM cloud_sessions WHERE token_hash=$hash", ("$hash", session.TokenHash)) == null) return;
         CacheGrant(connection, transaction, grant);
+        if (!ClockAgrees(grant)) { transaction.Commit(); throw WrongClock(); } // The current role applies; the lease keeps its end.
         Execute(connection, transaction, "UPDATE sessions SET expires_at=$expires,idle_expires_at=$expires WHERE token_hash=$hash",
             ("$expires", Timestamp(grant.OfflineUntilUtc)), ("$hash", session.TokenHash));
         Execute(connection, transaction, "UPDATE cloud_sessions SET last_validated_at=$validated WHERE token_hash=$hash",
@@ -104,10 +106,14 @@ public sealed partial class SqlitePosStore
             grant.User.MaxDiscountBasisPoints is < 0 or > 10000 ||
             grant.User.Role != "Cashier" && grant.User.MaxDiscountBasisPoints != 0 ||
             grant.User.Id == Guid.Empty || !grant.User.IsActive || grant.MembershipVersion < 1 ||
-            grant.OfflineUntilUtc <= Now || grant.ValidatedAtUtc > Now.AddMinutes(2) ||
-            grant.ValidatedAtUtc < Now.AddMinutes(-2) || grant.OfflineUntilUtc > grant.ValidatedAtUtc.AddHours(24)) throw new CloudIdentityRejected();
+            grant.OfflineUntilUtc > grant.ValidatedAtUtc.AddHours(24)) throw new CloudIdentityRejected();
         Parse<OperatorRole>(grant.User.Role);
     }
+    // A wrong date on this computer says nothing about the account, so it never ends a session. It never grants or extends one either.
+    private bool ClockAgrees(CloudGrant grant) =>
+        grant.OfflineUntilUtc > Now && grant.ValidatedAtUtc <= Now.AddMinutes(2) && grant.ValidatedAtUtc >= Now.AddMinutes(-2);
+    private static CloudUnavailable WrongClock() =>
+        new("La fecha u hora de este equipo no coincide con la nube. Corríjala y reintente.", code: CloudUnavailable.Clock);
     private static void CacheGrant(SqliteConnection connection, SqliteTransaction transaction, CloudGrant grant)
     {
         var savedUid = Scalar(connection, transaction, "SELECT firebase_uid FROM operators WHERE id=$id", ("$id", grant.User.Id.ToString()));

@@ -125,13 +125,24 @@ public sealed class IdentityIntegrationTests
 
         var self = login.User.Id;
         Assert.Equal(HttpStatusCode.BadRequest, (await Post(second.Http, $"api/admin/users/{self}/reset-mfa", null)).Status); // Never for oneself.
+        int MustChange() => demo.Database.Scalar<int>($"SELECT must_change FROM cloud_memberships WHERE operator_id='{self}'");
+        // Refused before anything changes: a password the provider would truncate, and an account that another business also uses.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(owner.Http, $"api/admin/users/{self}/reset-password", new ResetPasswordRequest(new string('ñ', 37)))).Status);
+        var elsewhere = demo.Database.Bootstrap("elsewhere", "elsewhere@example.test");
+        demo.Database.Add(elsewhere, demo.Database.Scalar<string>($"SELECT uid FROM cloud_memberships WHERE operator_id='{self}'"), email, "Second", "Viewer");
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(owner.Http, $"api/admin/users/{self}/reset-password", new ResetPasswordRequest(chosen))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(owner.Http, $"api/admin/users/{self}/reset-mfa", null)).Status);
+        Assert.Equal(0, MustChange()); (await second.Http.GetAsync("api/admin/users")).EnsureSuccessStatusCode();
+        demo.Database.Execute($"DELETE FROM cloud_memberships WHERE store_id='{elsewhere.StoreId}' AND email='{email}'");
+
         Assert.Equal((HttpStatusCode.NoContent, null), await Post(owner.Http, $"api/admin/users/{self}/reset-mfa", null));
+        Assert.Equal(HttpStatusCode.Forbidden, (await second.Http.GetAsync("api/admin/users")).StatusCode); // Its open session proved a factor that no longer exists.
         Assert.Equal((HttpStatusCode.Forbidden, "mfa_enrollment_required"), await Post(second.Http, "api/auth/login", new LoginRequest(email, recovered)));
         Assert.Equal((HttpStatusCode.NoContent, null), await Post(owner.Http, $"api/admin/users/{self}/reset-password", new ResetPasswordRequest(chosen)));
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_credentials"), await Post(second.Http, "api/auth/login", new LoginRequest(email, recovered)));
 
         var audit = (await owner.Http.GetFromJsonAsync<List<CloudAuditView>>("api/admin/cloud-audit"))!;
-        foreach (var action in new[] { "UserCreated", "PasswordChanged", "MfaResetRequested", "PasswordResetCompleted" }) Assert.Contains(audit, a => a.Action == action && a.SubjectId == self);
+        foreach (var action in new[] { "UserCreated", "PasswordChanged", "MfaResetRequested", "MfaResetCompleted", "PasswordResetCompleted" }) Assert.Contains(audit, a => a.Action == action && a.SubjectId == self);
         var everything = demo.Database.Scalar<string>("SELECT string_agg(a::text,'') FROM cloud_account_audit a") + demo.Database.Scalar<string>("SELECT string_agg(p::text,'') FROM cloud_user_provisioning p") + demo.AllLogs();
         foreach (var sensitive in new[] { demo.Password, chosen, recovered, secret, "eyJ", "sb_secret_", TestStack.Get("POS_APP_PASSWORD"), TestStack.Get("POS_OWNER_PASSWORD") }) Assert.DoesNotContain(sensitive, everything);
 
@@ -142,6 +153,20 @@ public sealed class IdentityIntegrationTests
         // Logout needs no connection.
         Assert.Equal((HttpStatusCode.NoContent, null), await Post(owner.Http, "api/auth/logout", null));
         Assert.Equal((HttpStatusCode.Unauthorized, "session_revoked"), await Post(owner.Http, "api/auth/revalidate", null));
+    }
+
+    [Fact]
+    public async Task OnlyAdministratorRecoversALostSecondFactorThroughTheServerOperator()
+    {
+        using var demo = new Demo(); await demo.BootstrapAsync(); demo.StartAuthority();
+        using var till = demo.StartTerminal(); await demo.ReadyAsync(till.Http); await demo.LoginOwnerAsync(till.Http);
+        (await till.Http.GetAsync("api/admin/users")).EnsureSuccessStatusCode();
+        var (code, output) = await demo.RunCloudAsync("--reset-admin-mfa"); Assert.True(code == 0, output); Assert.DoesNotContain(demo.Email, output);
+        Assert.Equal((HttpStatusCode.Forbidden, "mfa_required"), await Post(till.Http, "api/admin/users", new CreateUserRequest("x@example.test", "X", "Admin", demo.Password, Guid.NewGuid())));
+        Assert.Equal((HttpStatusCode.Forbidden, "mfa_enrollment_required"), await Post(till.Http, "api/auth/login", new LoginRequest(demo.Email, demo.Password)));
+        await Login(till.Http, demo.Email, demo.Password, TestIdentity.Totp(await Demo.EnrollAsync(till.Http, demo.Email, demo.Password)));
+        var audit = (await till.Http.GetFromJsonAsync<List<CloudAuditView>>("api/admin/cloud-audit"))!.Select(a => a.Action);
+        Assert.Equal(["MfaResetCompleted", "MfaResetRequestedByServerOperator"], audit.Where(a => a.StartsWith("Mfa", StringComparison.Ordinal))); // Newest first.
     }
 
     [Fact]

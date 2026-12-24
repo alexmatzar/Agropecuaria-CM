@@ -80,7 +80,9 @@ mkdirSync(folder, { recursive: true, mode: 0o700 });
 const password = () => `Ficticia ${randomBytes(12).toString('hex')}`;
 const user = role => ({ email: `${role}-${id}@example.test`, password: password() });
 const demo = { master: password(), users: { admin: user('admin'), cashier: user('cashier'), viewer: user('viewer') } };
-const terminalEnv = { AGROPECUARIA_WORKSPACE: folder, AGROPECUARIA_MASTER_PASSWORD: demo.master };
+// El equipo de caja solo recibe la clave publicable.
+const terminalEnv = { AGROPECUARIA_WORKSPACE: folder, AGROPECUARIA_MASTER_PASSWORD: demo.master,
+  Supabase__SecretKey: '', ConnectionStrings__Cloud: '', ConnectionStrings__CloudMigrations: '' };
 await run('Agropecuaria.LocalApi', ['--init-dev'], terminalEnv);
 await run('Agropecuaria.Security.Cli', ['init', join(folder, 'recovery.key')], terminalEnv);
 const { TenantId: tenant, StoreId: store } = JSON.parse(readFileSync(join(folder, '.data/development.json'), 'utf8')).Installation;
@@ -92,9 +94,7 @@ const authority = await counter(`http://127.0.0.1:${cloudPort}/`), identity = aw
 const healthy = url => until(() => fetch(new URL('health', url)).then(r => r.ok, () => false), 30, url);
 const startCloud = async () => { const child = start('Agropecuaria.Cloud.Api', [], { Cloud__Port: cloudPort, ConnectionStrings__CloudMigrations: '' }); await healthy(`http://127.0.0.1:${cloudPort}/`); return child; };
 let cloud = await startCloud();
-// El equipo de caja solo recibe la clave publicable.
-const local = start('Agropecuaria.LocalApi', [], { ...terminalEnv, Supabase__SecretKey: '', ConnectionStrings__Cloud: '', ConnectionStrings__CloudMigrations: '',
-  Supabase__Url: identity.url, Identity__AuthorityEndpoint: authority.url, Sync__Enabled: 'true', Sync__Mode: 'Cloud', LocalApi__Port: localPort });
+const local = start('Agropecuaria.LocalApi', [], { ...terminalEnv, Supabase__Url: identity.url, Identity__AuthorityEndpoint: authority.url, Sync__Enabled: 'true', Sync__Mode: 'Cloud', LocalApi__Port: localPort });
 await healthy(base);
 
 const { admin, cashier, viewer } = demo.users;

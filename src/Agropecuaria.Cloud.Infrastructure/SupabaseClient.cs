@@ -21,7 +21,9 @@ public sealed class SupabaseClient(HttpClient http, Uri project, string secretKe
                 ? value.GetString()! : "";
             return (response.StatusCode, code, json);
         }
-        catch (JsonException) { return (response.StatusCode, "", default); }
+        // A successful status with a page instead of JSON did not come from Auth, so nothing was created or changed.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        { return response.IsSuccessStatusCode ? throw new CloudUnavailable("El proveedor de nube no respondió.", code: CloudUnavailable.Identity) : (response.StatusCode, "", default); }
     }
 
     internal async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content, string? userToken, string? upsert, CancellationToken ct)

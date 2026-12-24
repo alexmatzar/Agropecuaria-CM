@@ -193,8 +193,8 @@ app.MapGet("/api/auth/me", (HttpContext context) =>
     var actor = Actor(context);
     return Results.Ok(new UserView(actor.Id, actor.Username, actor.DisplayName, actor.Role.ToString(), true, actor.MustChangePassword, actor.MaxDiscountBasisPoints, actor.Version));
 }).RequireAuthorization();
-app.MapPost("/api/auth/logout", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
-{ await cloud.LogoutAsync(Token(context), ct); return Results.NoContent(); }).RequireAuthorization();
+app.MapPost("/api/auth/logout", (HttpContext context, CloudOperatorService cloud) =>
+{ cloud.Logout(Token(context)); return Results.NoContent(); }).RequireAuthorization();
 if (!legacyIdentity)
 {
     var account = app.MapGroup("/api/auth").AllowAnonymous().RequireRateLimiting("credentials");

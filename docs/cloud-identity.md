@@ -33,9 +33,9 @@ Los permisos se comprueban al arrancar, cuando la descarga ordinaria anuncia un 
 
 Una concesión dura como máximo **24 horas desde la última validación en línea correcta**. Una caída no la acorta ni la extiende. Vencida, se exige acceso en línea; no hay contraseña local alternativa. Las ventas pendientes permanecen y se envían con la credencial del dispositivo.
 
-Solo una respuesta **firmada por la autoridad o el proveedor** como negación cierra una sesión: token de renovación rechazado, membresía denegada o cuenta bloqueada. Una página de un proxy, un 429, un 5xx, un 4xx desconocido o un tiempo agotado se tratan como caída.
+Solo una respuesta **firmada por la autoridad o el proveedor** como negación cierra una sesión: token de renovación rechazado, membresía denegada o cuenta bloqueada. Una página de un proxy, un 429, un 5xx, un 4xx desconocido o un tiempo agotado se tratan como caída. Una hora local equivocada tampoco cierra la sesión: no concede ni extiende plazos, y los cambios de rol confirmados se aplican igual.
 
-**Límite de revocación.** Un equipo aislado no puede enterarse de una baja. Trabaja con sus permisos anteriores hasta que venza su concesión. Con conexión, la baja o el cambio de rol se detecta en la siguiente descarga: inmediata si hay ventas y alrededor de un minuto en reposo. El administrador central no depende de ese plazo, porque cada llamada a Cloud.Api vuelve a comprobar sesión y membresía.
+**Límite de revocación.** Un equipo aislado no puede enterarse de una baja. Trabaja con sus permisos anteriores hasta que venza su concesión. Con conexión, la baja o el cambio de rol se detecta en la siguiente descarga: inmediata si hay ventas y alrededor de un minuto en reposo. Si la nube rechaza una venta, el equipo revisa la sesión en ese momento. El administrador central no depende de ese plazo, porque cada llamada a Cloud.Api vuelve a comprobar sesión y membresía.
 
 ## Errores distinguibles
 
@@ -46,6 +46,7 @@ Las respuestas incluyen `code`:
 | `no_internet` | El equipo no tiene red | Seguir vendiendo con la sesión vigente |
 | `identity_unavailable` | Supabase Auth no responde o está saturado | Reintentar |
 | `authority_unavailable` | Cloud.Api no responde | Reintentar |
+| `clock_skew` | La hora del equipo difiere más de dos minutos de la nube | Corregir fecha, hora y zona. La sesión sigue con su plazo original |
 | `invalid_credentials` | Correo o contraseña incorrectos | Corregir |
 | `session_expired` | Venció la concesión de 24 horas | Entrar en línea |
 | `session_revoked` | La sesión se cerró en otro lugar o localmente | Entrar en línea |
@@ -66,13 +67,16 @@ Roles: Admin (operación y gestión), Cashier (consulta y venta), Viewer (consul
 - **Último administrador.** No se puede degradar ni desactivar, tampoco con dos solicitudes simultáneas.
 - **Cambios sensibles.** Usuarios, límites, contraseñas, segundo factor y dispositivos exigen un código TOTP de los últimos 15 minutos.
 - **Restablecer contraseña.** Pone una temporal y obliga a cambiarla. Se bloquea si la persona pertenece a otra sucursal, para que un administrador no se apropie de una identidad compartida.
+- **Contraseñas del proveedor.** Al menos 15 caracteres y como máximo 72 bytes, que es lo que lee Supabase Auth. Una letra con tilde o una ñ ocupan dos.
 - **Desactivar o cambiar rol** aumenta la versión de la membresía y queda auditado.
 
 ## Segundo factor y recuperación
 
-`POST /api/auth/mfa/enroll` con correo y contraseña devuelve el secreto y su URI, una sola vez y solo si la cuenta no tiene ya un factor. El siguiente login con `mfaCode` lo confirma. Quien pierde su aplicación pide a **otro** administrador `reset-mfa`; nadie puede retirárselo a sí mismo.
+`POST /api/auth/mfa/enroll` con correo y contraseña devuelve el secreto y su URI, una sola vez y solo si la cuenta no tiene ya un factor. El siguiente login con `mfaCode` lo confirma. Quien pierde su aplicación pide a **otro** administrador `reset-mfa`; nadie puede retirárselo a sí mismo. Las sesiones que esa persona tenía abiertas pierden de inmediato su nivel `aal2` en Cloud.Api.
 
-`POST /api/auth/recovery` responde siempre 202, exista o no la cuenta. Envía un código de 8 dígitos, válido 15 minutos. `recovery/confirm` recibe correo, código, contraseña nueva y, si la cuenta tiene segundo factor, `mfaCode` en la misma petición: el código de correo se gasta aunque falte el otro. La recuperación cierra todas las sesiones de la persona.
+**Conviene tener dos administradores por negocio.** Si el único pierde su aplicación, solo queda un comando en el servidor, con `pos_owner`: `Cloud.Api --reset-admin-mfa` (en desarrollo, `bash scripts/cloud-dev.sh reset-admin-mfa`). Pide negocio, sucursal y correo de un administrador activo, retira el factor en todos los negocios de esa cuenta y registra la solicitud y su resultado en la auditoría. Quien lo ejecute debe comprobar antes la identidad de la persona por otro medio: después basta la contraseña para registrar un factor nuevo.
+
+`POST /api/auth/recovery` de la API local responde 202 exista o no la cuenta, también cuando el proveedor limita los envíos repetidos. Quien llame directamente a Supabase Auth con la clave publicable sí puede notar ese límite. Envía un código de 8 dígitos, válido 15 minutos. `recovery/confirm` recibe correo, código, contraseña nueva y, si la cuenta tiene segundo factor, `mfaCode` en la misma petición: el código de correo se gasta aunque falte el otro. La recuperación cierra todas las sesiones de la persona.
 
 ## Primer uso y equipos nuevos
 
@@ -86,5 +90,5 @@ El modo de cuentas locales existe solo para pruebas automatizadas y exige dos op
 - Un código TOTP puede repetirse durante unos 90 segundos y Supabase Auth no bloquea por cuenta; hay límites por IP y 20 intentos por minuto en la API local.
 - Reutilizar un token de renovación gastado se detecta después de 10 segundos, pero con el formato actual de Supabase Auth no invalida por sí solo el token vigente.
 - Invitar a alguien que ya tiene cuenta en otro negocio no está implementado. El modelo lo admite.
-- Sin bloqueo por inactividad ni protección frente a manipulación del reloj por un administrador de Windows.
+- Sin bloqueo por inactividad. Atrasar el reloj de un equipo sin conexión alarga su concesión; al volver la red, `clock_skew` impide renovarla y las bajas se aplican.
 - Falta un remitente SMTP propio, necesario antes de usar cuentas reales.

@@ -42,17 +42,17 @@ public sealed class CloudOperatorService(IIdentityProvider provider, ICloudAutho
         finally { gate.Release(); }
     }
 
-    // Works offline: the local session ends now and the provider is told when it can be reached.
-    public async Task LogoutAsync(string token, CancellationToken ct)
+    // Works offline and never waits for a renewal in progress: the local session ends now, the provider is told later.
+    public void Logout(string token)
     {
-        await gate.WaitAsync(ct);
-        try
-        {
-            var current = held?.Session == cache.GetCloudSession(token)?.TokenHash ? held : null;
-            localSessions.Logout(token);
-            if (current == null) return;
-            held = null; EndRemotely(current.Value.Tokens);
-        }
+        var session = cache.GetCloudSession(token)?.TokenHash;
+        localSessions.Logout(token);
+        if (session != null) _ = ForgetAsync(session);
+    }
+    private async Task ForgetAsync(string session)
+    {
+        await gate.WaitAsync();
+        try { if (held is { } current && current.Session == session) { held = null; EndRemotely(current.Tokens); } }
         finally { gate.Release(); }
     }
 

@@ -1,0 +1,3 @@
+# El hash de una migración se calcula sobre su texto: un cambio de fin de línea la haría parecer editada.
+*.sql text eol=lf
+*.sh text eol=lf

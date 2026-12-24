@@ -92,8 +92,39 @@ public sealed class CloudIdentityTests : IDisposable
     public async Task LogoutWorksOfflineAndCachedUserCannotBeUsedForOfflineLogin()
     {
         var login = await service.LoginAsync(new("owner@example.test", "password"), default); provider.Available = false;
-        await service.LogoutAsync(login.AccessToken, default); Assert.Null(service.Authenticate(login.AccessToken));
+        service.Logout(login.AccessToken); Assert.Null(service.Authenticate(login.AccessToken));
         await Assert.ThrowsAsync<CloudUnavailable>(() => service.LoginAsync(new("owner@example.test", "password"), default));
+    }
+    [Fact]
+    public async Task LogoutNeverWaitsForARenewalInProgressAndStillEndsTheRenewedSession()
+    {
+        var login = await service.LoginAsync(new("owner@example.test", "password"), default);
+        clock.Advance(TimeSpan.FromMinutes(58)); authority.Refresh(clock); provider.Blocked = new();
+        var renewal = service.RevalidateAsync(default);
+        await Task.Run(() => service.Logout(login.AccessToken)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(service.Authenticate(login.AccessToken)); Assert.False(renewal.IsCompleted);
+        provider.Blocked.SetResult(); await renewal;
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref provider.SignOuts) == 1, 5000)); // The provider learns about it afterwards.
+        Assert.Empty(cache.ActiveCloudSessions());
+    }
+    [Theory]
+    [InlineData(10)]
+    [InlineData(-10)]
+    [InlineData(25 * 60)]
+    public async Task WrongLocalClockNeverRevokesNorExtendsAValidSession(int minutes)
+    {
+        var login = await service.LoginAsync(new("owner@example.test", "password"), default);
+        var granted = authority.Grant.OfflineUntilUtc;
+        authority.Grant = authority.Grant with { User = authority.Grant.User with { Role = "Viewer" }, MembershipVersion = 2 };
+        clock.Advance(TimeSpan.FromMinutes(minutes)); // The authority keeps the real time.
+        Assert.Equal(CloudUnavailable.Clock, (await Assert.ThrowsAsync<CloudUnavailable>(() => service.LoginAsync(new("owner@example.test", "password"), default))).Code);
+        if (clock.GetUtcNow() < granted)
+        {
+            Assert.Equal(CloudUnavailable.Clock, (await Assert.ThrowsAsync<CloudUnavailable>(() => service.RevalidateSessionAsync(login.AccessToken, default))).Code);
+            Assert.Equal(OperatorRole.Viewer, service.Authenticate(login.AccessToken)!.Role); // A confirmed change of role still applies.
+        }
+        clock.Advance(granted - clock.GetUtcNow() - TimeSpan.FromSeconds(1)); Assert.NotNull(service.Authenticate(login.AccessToken));
+        clock.Advance(TimeSpan.FromSeconds(2)); Assert.Null(service.Authenticate(login.AccessToken));
     }
     [Fact]
     public async Task UserAdministrationRequiresConnectivityEvenForCachedAdmin()
@@ -188,6 +219,29 @@ public sealed class CloudIdentityTests : IDisposable
         Assert.Null(service.Authenticate(login.AccessToken)); Assert.True(service.HasExpired(login.AccessToken));
         Assert.Equal(1, cache.PendingCount());
     }
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.OK)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden)]
+    [InlineData(System.Net.HttpStatusCode.Unauthorized)]
+    public async Task PageWithAnUnknownCharsetIsAnOutageOfTheAuthority(System.Net.HttpStatusCode status)
+    {
+        using var http = new HttpClient(new Page(status));
+        var remote = new HttpCloudAuthority(http, new Uri("https://authority.example/"));
+        var error = await Assert.ThrowsAsync<CloudUnavailable>(() => remote.AuthorizeAsync("token", new(installation.TenantId, installation.StoreId, installation.DeviceId), default));
+        Assert.Equal(CloudUnavailable.Authority, error.Code);
+    }
+    private sealed class Page(System.Net.HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        { var body = new StringContent("<html>"); body.Headers.ContentType!.CharSet = "unknown"; return Task.FromResult(new HttpResponseMessage(status) { Content = body }); }
+    }
+    [Fact]
+    public void PasswordLimitCountsBytesLikeTheProviderDoes()
+    {
+        foreach (var valid in new[] { new string('a', 15), new string('a', 72), new string('ñ', 36) }) CloudPassword.Validate(valid);
+        foreach (var invalid in new[] { null, new string('a', 14), new string(' ', 20), new string('a', 73), new string('ñ', 37) })
+            Assert.Throws<RuleViolation>(() => CloudPassword.Validate(invalid));
+    }
     public void Dispose() { CryptographicOperations.ZeroMemory(key); Directory.Delete(path, true); }
     private sealed class Clock : TimeProvider
     {
@@ -203,6 +257,7 @@ public sealed class CloudIdentityTests : IDisposable
         public bool LoseNextResponse { get; set; }
         public bool Closed { get; set; }
         public bool HasMfa { get; set; }
+        public TaskCompletionSource? Blocked { get; set; }
         public int Refreshes { get; private set; }
         public int SignOuts;
         public string Active => chain[^1];
@@ -211,6 +266,7 @@ public sealed class CloudIdentityTests : IDisposable
         public async Task<IdentityTokens> RefreshAsync(string refresh, CancellationToken ct)
         {
             await Task.Yield();
+            if (Blocked != null) await Blocked.Task;
             if (!Available) throw new CloudUnavailable(code: CloudUnavailable.Identity);
             var index = chain.IndexOf(refresh);
             if (Closed || index < chain.Count - 2 || index < 0) throw new CloudIdentityRejected(CloudIdentityRejected.Expired);

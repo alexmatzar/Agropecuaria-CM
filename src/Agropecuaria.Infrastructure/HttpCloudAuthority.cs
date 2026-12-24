@@ -45,7 +45,7 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
             throw await Failure(response, ct);
         }
         catch (HttpRequestException ex) { throw CloudHttp.Unreachable(CloudUnavailable.Authority, Message, ex); }
-        catch (JsonException) { throw Unavailable(); }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { throw Unavailable(); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw CloudHttp.Unreachable(CloudUnavailable.Authority, Message); }
     }
     private const string Message = "La autoridad central no está disponible.";
@@ -55,7 +55,7 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
     private static async Task<Exception> Failure(HttpResponseMessage response, CancellationToken ct)
     {
         var problem = default(JsonElement);
-        try { problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct); } catch (Exception ex) when (ex is JsonException or NotSupportedException) { }
+        try { problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct); } catch (Exception ex) when (CloudHttp.Unreadable(ex)) { }
         string? Text(string name) => problem.ValueKind == JsonValueKind.Object && problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         return (response.StatusCode, Text("code")) switch
         {

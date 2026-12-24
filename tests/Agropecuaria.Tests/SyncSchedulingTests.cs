@@ -166,6 +166,41 @@ public sealed class SyncSchedulingTests : IDisposable
     }
 
     [Fact]
+    public async Task RejectedOrMisacknowledgedEventStaysPendingAndAsksAboutTheOperatorAtOnce()
+    {
+        store.CreateProduct(Product());
+        HttpContent Page() { var page = new StringContent("<html>"); page.Headers.ContentType!.CharSet = "unknown"; return page; }
+        foreach (var answer in new Func<HttpResponseMessage>[]
+        {
+            () => new(HttpStatusCode.Conflict), // For example, the authority no longer accepts the operator of this sale.
+            () => new(HttpStatusCode.OK) { Content = JsonContent.Create(new SyncAcknowledgement(Guid.NewGuid())) },
+            () => new(HttpStatusCode.OK) { Content = Page() }
+        })
+        {
+            cloud.Fail = _ => answer();
+            Assert.Equal(new SyncRun(false), await sync.RunOnceAsync());
+            Assert.Equal(("AttentionRequired", "sync_rejected", 1L), (sync.Status.State, sync.Status.ErrorCode, sync.Status.PendingCount));
+            Assert.True(await sync.MembersChanged.WaitAsync(TimeSpan.Zero, default));
+        }
+        Assert.Null(sync.Status.LastSuccessUtc);
+        cloud.Fail = null; await sync.RunOnceAsync();
+        Assert.Equal(0, store.PendingCount()); Assert.Single(cloud.Events);
+    }
+
+    [Fact]
+    public async Task FeedWithAnInvalidEventIsAnIntegrityErrorAndChangesNothing()
+    {
+        store.CreateProduct(Product());
+        await sync.RunOnceAsync(); await sync.MembersChanged.WaitAsync(TimeSpan.Zero, default);
+        var cursor = store.CloudCursor();
+        cloud.Events.Add(cloud.Events[0] with { EventId = Guid.NewGuid(), DeviceId = Guid.NewGuid(), Payload = "{}" });
+        Assert.Equal(new SyncRun(false), await sync.RunOnceAsync());
+        Assert.Equal(("AttentionRequired", "integrity_error"), (sync.Status.State, sync.Status.ErrorCode));
+        Assert.Equal(cursor, store.CloudCursor()); Assert.Single(store.ListProducts());
+        Assert.True(await sync.MembersChanged.WaitAsync(TimeSpan.Zero, default));
+    }
+
+    [Fact]
     public async Task FeedThatDoesNotAdvanceStopsInsteadOfSpinning()
     {
         store.CreateProduct(Product());

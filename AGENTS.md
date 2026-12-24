@@ -17,7 +17,7 @@
 - Login/cambio de cuenta y administración requieren conexión. Una sesión ya validada opera con una concesión offline de hasta 24 horas; una caída no puede extenderla. Errores de proveedor no equivalen a revocación.
 - Las claves administrativas de Supabase y las credenciales PostgreSQL pertenecen solo al servidor de nube. La UI recibe un token local opaco, nunca refresh tokens, claves de base ni credenciales administrativas.
 - Identidad, sincronización y objetos se prueban contra Supabase local (docs/supabase-local.md), enlazado solo a loopback; no confundirlo con una nube desplegada. El servidor rechaza Production.
-- Cloud.Api se ejecuta con pos_app, sujeto a RLS. pos_owner solo sirve para migraciones, primer propietario y vínculo de identidades. Toda tabla central nueva necesita negocio, sucursal, política RLS y prueba de aislamiento.
+- Cloud.Api se ejecuta con pos_app, sujeto a RLS. pos_owner solo sirve para migraciones, primer propietario, vínculo de identidades y retiro del segundo factor del único administrador. Toda tabla central nueva necesita negocio, sucursal, política RLS y prueba de aislamiento.
 - Revocar una sesión o un dispositivo exige una respuesta marcada por la autoridad. Un 401/403 de un intermediario, 429 o 5xx es una caída.
 - ADR 004 define una autoridad de inventario por sucursal, dispositivos revocables y feed por cursor. No reemplazar escritor automáticamente ni reactivar uno revocado; los pendientes del anterior deben conservarse para conciliación.
 - El pull confirma cursor e inbox junto con datos en una transacción y nunca genera outbox de regreso. Bloquear consulta de inventario parcial y escritura durante la restauración inicial.

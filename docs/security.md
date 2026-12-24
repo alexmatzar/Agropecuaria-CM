@@ -21,7 +21,7 @@ Cuatro barreras independientes. La primera es suficiente en operación normal; l
 
 | Credencial | Puede | Dónde vive |
 |---|---|---|
-| `pos_owner` | Migraciones, primer propietario y vínculo de identidades | Solo durante esos comandos |
+| `pos_owner` | Migraciones, primer propietario, vínculo de identidades y retiro del segundo factor del único administrador | Solo durante esos comandos |
 | `pos_app` | Leer y escribir filas bajo RLS. Sin DDL, propiedad ni `BYPASSRLS` | Cloud.Api |
 | Clave secreta de Supabase | Administrar cuentas y objetos | Cloud.Api |
 | Clave publicable | Iniciar sesión | Equipos de caja |

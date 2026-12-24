@@ -33,6 +33,14 @@ public sealed partial class CloudDirectory
         AccountAudit(connection, transaction, new(tenant, store, member.Id, uid), "OwnerBootstrapped", member.Id, null, new { member.Role });
         transaction.Commit(); return member;
     }
+    public Membership Administrator(Guid tenant, Guid store, string email)
+    {
+        using var connection = open(); using var transaction = connection.BeginTransaction();
+        using var command = Command(connection, transaction, $"SELECT {Columns} FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store AND lower(email)=@email AND role='Admin' AND active=1",
+            ("tenant", tenant.ToString()), ("store", store.ToString()), ("email", email));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? Read(reader) : throw new RuleViolation("No hay un administrador activo con ese correo en la sucursal.");
+    }
     // Members that existed before this provider keep their principal, role and history but have no login yet.
     public IReadOnlyList<Membership> WithoutIdentity()
     {

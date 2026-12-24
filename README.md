@@ -56,7 +56,7 @@ bash scripts/supabase-local.sh start      # Auth, PostgreSQL, Storage y correo d
 bash scripts/supabase-local.sh seed 25    # negocio, tres usuarios, productos y ventas ficticias
 ```
 
-La [guía de Supabase local](docs/supabase-local.md) explica cómo abrir las API con esos datos, comprobar permisos, trabajar sin conexión, ver pendientes, probar fotos, detener y recuperar el entorno. También cómo preparar una instalación propia con `setup-security.sh`, `cloud-dev.sh bootstrap-owner` y `cloud-dev.sh enroll`.
+La [guía de Supabase local](docs/supabase-local.md) explica cómo abrir las API con esos datos, comprobar permisos, trabajar sin conexión, ver pendientes, probar fotos, detener y recuperar el entorno. También cómo preparar una instalación propia con `setup-security.sh`, `cloud-dev.sh bootstrap-owner` y `cloud-dev.sh enroll`. Conviene crear dos administradores: si el único pierde su segundo factor, solo el [operador del servidor](docs/cloud-identity.md#segundo-factor-y-recuperación) puede retirarlo.
 
 Tras login, `POST /api/admin/sync/enroll` con `{"canWrite":true,"replaceWriter":false}` registra el equipo escritor. Una réplica nueva usa `canWrite:false`. `replaceWriter:true` revoca al escritor anterior: usar únicamente como recuperación explícita, revisando antes sus ventas pendientes.
 

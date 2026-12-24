@@ -5,7 +5,7 @@ namespace Agropecuaria.Application;
 public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.", TimeSpan? retryAfter = null,
     string code = CloudUnavailable.Authority) : Exception(message)
 {
-    public const string NoInternet = "no_internet", Identity = "identity_unavailable", Authority = "authority_unavailable";
+    public const string NoInternet = "no_internet", Identity = "identity_unavailable", Authority = "authority_unavailable", Clock = "clock_skew";
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public string Code => code;
 }
@@ -33,6 +33,15 @@ public sealed class CloudIdentityRejected(string code = CloudIdentityRejected.Re
 {
     public const string InvalidCredentials = "invalid_credentials", Expired = "session_expired", Revoked = "account_revoked", WrongRecoveryCode = "invalid_recovery_code";
     public string Code => code;
+}
+// One rule for every password that reaches the provider. Supabase Auth hashes with bcrypt, which reads 72 bytes, not characters.
+public static class CloudPassword
+{
+    public static void Validate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length < 15 || System.Text.Encoding.UTF8.GetByteCount(value) > 72)
+            throw new Agropecuaria.Domain.RuleViolation("La contraseña requiere al menos 15 caracteres y como máximo 72 bytes (las letras con tilde y la ñ ocupan dos).");
+    }
 }
 public sealed record IdentityTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, bool HasMfa);
 // What a terminal may ask an identity provider. It holds only a publishable key, never an administrative one.

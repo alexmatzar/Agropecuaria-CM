@@ -14,7 +14,7 @@ project="agropecuaria-cm-$kind"
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 compose() { docker compose --project-name "$project" --env-file "$STATE/stack.env" --file tools/supabase/compose.yaml "$@"; }
-initialized() { [[ -f "$STATE/stack.env" ]] || fail "Entorno $kind sin inicializar. Ejecuta: bash scripts/supabase-local.sh${kind/dev/} init"; }
+initialized() { [[ -f "$STATE/stack.env" ]] || fail "Entorno $kind sin inicializar. Ejecuta: bash scripts/supabase-local.sh$([[ $kind == test ]] && printf " --test") start"; }
 # Variables para un proceso .NET: authority, terminal u owner (init.mjs). Nunca se exporta stack.env completo.
 process_env() { initialized; local name; set -a; for name in "$@"; do . "$STATE/$name.env"; done; set +a; export ASPNETCORE_ENVIRONMENT=Development; }
 # Nunca operar sobre contenedores o volúmenes homónimos de otra copia del repositorio.
@@ -27,21 +27,23 @@ owned() {
     [[ "$(docker volume inspect --format '{{index .Labels "com.agropecuaria.workspace"}}' "$id")" == "$PWD" ]] || fail "El volumen $id pertenece a otra carpeta."
   done
 }
+# Con volúmenes previos pero sin sus secretos, generar otros dejaría los datos inaccesibles.
+prepare() {
+  docker info > /dev/null 2>&1 || fail 'Docker no responde. Abre Docker Desktop y repite.'
+  [[ -f "$STATE/stack.env" ]] || [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]] \
+    || fail "Hay volúmenes de $project sin sus secretos. No se generan credenciales nuevas ni se reemplazan datos."
+  mkdir -p "$STATE"; node tools/supabase/init.mjs "$STATE" "$kind" "$base"
+}
 psql_admin() { compose exec -T db psql --no-psqlrc --quiet --username postgres --dbname postgres "$@"; }
 build() { NUGET_HTTP_CACHE_PATH="$PWD/.cache/nuget-http" dotnet build Agropecuaria.slnx --verbosity quiet; }
 
 case "$command" in
   init)
-    mkdir -p "$STATE"
-    node tools/supabase/init.mjs "$STATE" "$kind" "$base"
+    prepare
     printf '%s\n' "Entorno $kind preparado en .data/supabase/$kind (secretos aleatorios, no versionar)."
     ;;
   start)
-    docker info > /dev/null 2>&1 || fail 'Docker no responde. Abre Docker Desktop y repite.'
-    [[ -f "$STATE/stack.env" ]] || [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]] \
-      || fail "Hay volúmenes de $project sin sus secretos. No se generan credenciales nuevas ni se reemplazan datos."
-    node tools/supabase/init.mjs "$STATE" "$kind" "$base"
-    owned; . "$STATE/stack.env"
+    prepare; owned; . "$STATE/stack.env"
     compose up --detach --wait --wait-timeout 180 --quiet-pull
     { printf "\\\\set owner_password '%s'\n\\\\set app_password '%s'\n" "$POS_OWNER_PASSWORD" "$POS_APP_PASSWORD"; cat tools/supabase/pos-roles.sql
       # Solo las pruebas crean esquemas temporales propios.
@@ -62,7 +64,7 @@ case "$command" in
     initialized; owned; tty=(); [[ -t 0 ]] || tty=(-T)
     compose exec ${tty[@]+"${tty[@]}"} db psql --username postgres --dbname postgres "$@"
     ;;
-  migrate|bootstrap-owner|link-identities)
+  migrate|bootstrap-owner|link-identities|reset-admin-mfa)
     process_env authority owner
     dotnet run --project src/Agropecuaria.Cloud.Api -- "--$command"
     ;;
@@ -86,5 +88,5 @@ case "$command" in
     # Ejecuta un proceso con la configuración del servidor central, sin pos_owner.
     process_env authority; exec "$@"
     ;;
-  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|bootstrap-owner|link-identities|seed [ventas]|measure [ventas]|exec <comando>|test [filtro]|reset-test (solo --test)' ;;
+  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|bootstrap-owner|link-identities|reset-admin-mfa|seed [ventas]|measure [ventas]|exec <comando>|test [filtro]|reset-test (solo --test)' ;;
 esac

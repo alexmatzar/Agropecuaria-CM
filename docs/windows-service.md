@@ -1,6 +1,6 @@
 # Servicio e instalador Windows: Staging
 
-Esta etapa prepara solo el backend. La integración de Supabase según [ADR 005](cloud-supabase.md) continúa pendiente. No inicia sesión con cuentas locales ni activa Production. No usar aún datos del cliente. El MSI x64 incluye .NET y registra un servicio de arranque manual hasta completar el aprovisionamiento; no necesita Visual Studio, SDK ni PostgreSQL en la PC.
+Esta etapa prepara solo el backend. La integración con [Supabase](cloud-supabase.md) está implementada y probada en local; falta un proyecto alojado con HTTPS al cual conectar el servicio. No inicia sesión con cuentas locales ni activa Production. No usar aún datos del cliente. El MSI x64 incluye .NET y registra un servicio de arranque manual hasta completar el aprovisionamiento; no necesita Visual Studio, SDK ni PostgreSQL en la PC.
 
 ## Construir y validar
 
@@ -32,7 +32,13 @@ El ensayo instala el MSI, verifica cuenta, TLS, ACL, recuperación de claves, re
 Invoke-RestMethod https://127.0.0.1:5187/health
 ```
 
-El aprovisionamiento requiere que ProgramData/AgropecuariaCM no exista; nunca adopta o sobrescribe datos anteriores. Para un negocio real los identificadores deben venir de la autoridad central: no inventarlos ni cambiar la identidad de una SQLite existente. Mientras la integración de identidad siga pendiente, la instalación demuestra infraestructura y aislamiento, no ventas con usuarios reales.
+El aprovisionamiento requiere que ProgramData/AgropecuariaCM no exista; nunca adopta o sobrescribe datos anteriores. Para un negocio real los identificadores deben venir de la autoridad central: no inventarlos ni cambiar la identidad de una SQLite existente. Sin una autoridad alojada, la instalación demuestra infraestructura y aislamiento, no ventas con usuarios reales. Cuando exista, un administrador edita `service.json` y reinicia el servicio. `Supabase` es una sección nueva; `Identity` y `Sync` ya existen y se **reemplazan**, porque una sección repetida impide el arranque. `Installation` y `LocalApi` no se tocan. La clave es la **publicable**. Este ejemplo no se ha ejecutado en Windows:
+
+```json
+"Supabase": { "Url": "https://PROYECTO.supabase.co/", "PublishableKey": "sb_publishable_…" },
+"Identity": { "Mode": "Supabase", "AuthorityEndpoint": "https://autoridad.example/" },
+"Sync": { "Enabled": true, "Mode": "Cloud" }
+```
 
 El script crea un certificado TLS RSA no exportable, válido un año, restringido a servidor y SAN localhost/127.0.0.1. Confía solamente en su parte pública mediante el almacén Root de la máquina y concede lectura de la clave privada a la cuenta virtual. Kestrel escucha exclusivamente 127.0.0.1:5187 con TLS 1.2/1.3; no abre el firewall ni escucha en LAN. La [tarea de renovación y el actualizador](windows-updates.md) comparten un bloqueo de mantenimiento. El certificado se reemplaza durante los últimos 30 días de vigencia.
 

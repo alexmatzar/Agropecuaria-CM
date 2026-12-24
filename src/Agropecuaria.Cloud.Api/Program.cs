@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 
-string[] commands = ["--migrate", "--bootstrap-owner", "--link-identities"];
+string[] commands = ["--migrate", "--bootstrap-owner", "--link-identities", "--reset-admin-mfa"];
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = [.. args.Except(commands), "--hostBuilder:reloadConfigOnChange=false"], ContentRootPath = AppContext.BaseDirectory
@@ -43,7 +43,7 @@ if (args.Contains("--bootstrap-owner"))
 {
     var owners = new CloudDirectory(Database("CloudMigrations"), issuer);
     var (tenant, store) = (Guid.Parse(Setting("Bootstrap:TenantId")), Guid.Parse(Setting("Bootstrap:StoreId")));
-    var email = Email(Setting("Bootstrap:Email")); var password = Setting("AGROPECUARIA_CLOUD_OWNER_PASSWORD"); ValidatePassword(password);
+    var email = Email(Setting("Bootstrap:Email")); var password = Setting("AGROPECUARIA_CLOUD_OWNER_PASSWORD"); CloudPassword.Validate(password);
     if (owners.HasMembers(tenant, store)) throw new OperationConflict("La inicialización del negocio ya se completó.");
     var principal = CloudDirectory.OwnerPrincipal(tenant, store);
     owners.Bootstrap(tenant, store, principal, await accounts.EnsureAsync(principal, email, password, default), email, "Propietario");
@@ -60,6 +60,17 @@ if (args.Contains("--link-identities"))
         catch (CloudAccountConflict) { pending++; Console.WriteLine($"Revisión manual: operador {member.Id} de la tienda {member.StoreId}."); }
     }
     Console.WriteLine($"Vinculación terminada. Casos para revisión manual: {pending}."); return;
+}
+if (args.Contains("--reset-admin-mfa"))
+{
+    // Last resort for the only administrator of a store. With two, the other one uses the audited HTTP route.
+    var owners = new CloudDirectory(Database("CloudMigrations"), issuer);
+    var admin = owners.Administrator(Guid.Parse(Setting("Bootstrap:TenantId")), Guid.Parse(Setting("Bootstrap:StoreId")), Email(Setting("Bootstrap:Email")));
+    var linked = owners.Subject(admin) ?? throw new OperationConflict("La cuenta aún no está vinculada al proveedor de identidad actual.");
+    owners.RecordAccountEvent(admin, "MfaResetRequestedByServerOperator", admin.Id);
+    await accounts.RemoveFactorsAsync(linked, default);
+    owners.RecordAccountEvent(admin, "MfaResetCompleted", admin.Id);
+    Console.WriteLine("Segundo factor retirado y registrado en la auditoría. La persona debe registrar uno nuevo para entrar."); return;
 }
 
 var open = Database("Cloud");
@@ -118,7 +129,7 @@ group.MapPatch("/{id:guid}", (Guid tenant, Guid store, Guid id, UpdateUserReques
     Results.Ok(directory.Update(directory.Member(context, tenant, store, admin: true, sensitive: true), id, request).View));
 group.MapPost("/{id:guid}/reset-password", async (Guid tenant, Guid store, Guid id, ResetPasswordRequest request, HttpContext context, CancellationToken ct) =>
 {
-    ValidatePassword(request.TemporaryPassword);
+    CloudPassword.Validate(request.TemporaryPassword);
     var (actor, target, subject) = Resettable(context, tenant, store, id);
     directory.SetPasswordChange(actor, id, true); // Fail closed if the provider call fails.
     await accounts.ResetPasswordAsync(subject, request.TemporaryPassword, ct);
@@ -132,11 +143,12 @@ group.MapPost("/{id:guid}/reset-mfa", async (Guid tenant, Guid store, Guid id, H
     if (actor.Id == target.Id) throw new RuleViolation("Otro administrador debe restablecer su segundo factor.");
     directory.RecordAccountEvent(actor, "MfaResetRequested", target.Id);
     await accounts.RemoveFactorsAsync(subject, ct);
+    directory.RecordAccountEvent(actor, "MfaResetCompleted", target.Id);
     return Results.Ok(new { Updated = true });
 });
 group.MapPost("/me/password", async (Guid tenant, Guid store, ChangePasswordRequest request, HttpContext context, CancellationToken ct) =>
 {
-    ValidatePassword(request.NewPassword);
+    CloudPassword.Validate(request.NewPassword);
     var actor = directory.Member(context, tenant, store);
     await accounts.ChangePasswordAsync(SupabaseAuthentication.UserToken(context), request.CurrentPassword, request.NewPassword, ct);
     directory.SetPasswordChange(actor, actor.Id, false);
@@ -157,5 +169,3 @@ static string Email(string value)
     if (value.Length > 254 || !MailAddress.TryCreate(value, out var email) || email.Address != value) throw new RuleViolation("Correo inválido.");
     return email.Address.ToLowerInvariant();
 }
-static void ValidatePassword(string value)
-{ if (value is null || value.Length is < 15 or > 128 || string.IsNullOrWhiteSpace(value)) throw new RuleViolation("La contraseña requiere entre 15 y 128 caracteres."); }

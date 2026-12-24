@@ -14,7 +14,6 @@ public static class ReplicationEndpoints
         { replication.Revoke(directory.Member(context, tenant, store, admin: true, sensitive: true), device); return Results.NoContent(); });
         var devices = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/devices/{device:guid}/replication").RequireAuthorization("Device");
         ImageEndpoints.Map(devices, replication, storage);
-        devices.MapGet("/status", () => Results.Ok(new { Status = "Ready" }));
         devices.MapPost("/events", (SyncEnvelope envelope, HttpContext context) =>
             Results.Ok(replication.Accept((DeviceIdentity)context.Items["device"]!, envelope)));
         devices.MapGet("/changes", (long after, int limit, HttpContext context) =>

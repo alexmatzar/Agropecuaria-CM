@@ -87,9 +87,20 @@ public sealed class CloudDirectoryTests : IDisposable
         var actor = new CloudAccountActor(cashier.TenantId, cashier.StoreId, cashier.Id, cashier.Uid);
         Assert.Throws<AccessDenied>(() => directory.PrepareUser(actor, new("attacker@example.test", "Attacker", "Admin", "", Guid.NewGuid())));
         var second = database.Add(owner, "second-admin", "second@example.test", "Second", "Admin");
+        Assert.Throws<AccessDenied>(() => directory.List(second)); // Must replace the temporary password first.
         directory.SetPasswordChange(owner, second.Id, false);
         directory.Update(owner, owner.Id, new("Viewer", true));
         Assert.Throws<AccessDenied>(() => directory.List(owner));
+    }
+    [Fact]
+    public void ServerOperatorFindsOnlyAnActiveAdministratorOfThatStore()
+    {
+        database.Add(owner, "cashier", "cashier@example.test", "Cashier", "Cashier");
+        var second = database.Add(owner, "second", "Second@example.test", "Second", "Admin", mustChange: false);
+        Assert.Equal(second.Id, database.Operator.Administrator(owner.TenantId, owner.StoreId, "second@example.test").Id);
+        directory.Update(owner, second.Id, new("Admin", false));
+        foreach (var (store, email) in new[] { (owner.StoreId, "second@example.test"), (owner.StoreId, "cashier@example.test"), (Guid.NewGuid(), "owner@example.test") })
+            Assert.Throws<RuleViolation>(() => database.Operator.Administrator(owner.TenantId, store, email));
     }
     public void Dispose() => database.Dispose();
 }

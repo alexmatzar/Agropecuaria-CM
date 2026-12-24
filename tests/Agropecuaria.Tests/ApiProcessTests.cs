@@ -17,6 +17,7 @@ public sealed class ApiProcessTests
 {
     private readonly int apiPort = FreePort();
     private readonly int receiverPort = FreePort();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> errors = new();
     private const string Master = "HTTP test master passphrase only";
     private const string AdminPassword = "HTTP administrator password 123!";
     [Fact]
@@ -210,7 +211,19 @@ public sealed class ApiProcessTests
     {
         var root = FindRoot();
         using var process = Start(root, Path.GetTempPath(), false, environment: "Production");
-        await WaitForExit(process); Assert.NotEqual(0, process.ExitCode);
+        await WaitForExit(process); Assert.NotEqual(0, process.ExitCode); process.WaitForExit(); // Drains the redirected output.
+        Assert.Contains("Production bloqueado", string.Join('\n', errors));
+    }
+
+    [Theory]
+    [InlineData("Production", "http://127.0.0.1:1/", "despliegue real bloqueado")]
+    [InlineData("Staging", "http://127.0.0.1:1/", "despliegue real bloqueado")]
+    [InlineData("Development", "https://project.example/", "loopback")]
+    public async Task CentralApiRefusesARealDeploymentAndARemoteSupabase(string environment, string supabase, string reason)
+    {
+        using var process = Start(FindRoot(), Path.GetTempPath(), false, environment: environment, supabase: supabase);
+        await WaitForExit(process); Assert.NotEqual(0, process.ExitCode); process.WaitForExit();
+        Assert.Contains(reason, string.Join('\n', errors));
     }
 
     private static string FindRoot()
@@ -219,10 +232,10 @@ public sealed class ApiProcessTests
         while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Agropecuaria.slnx"))) directory = directory.Parent;
         return directory?.FullName ?? throw new InvalidOperationException("No se encuentra la raíz del proyecto.");
     }
-    private Process Start(string root, string workspace, bool receiver, string? argument = null, string environment = "Development")
+    private Process Start(string root, string workspace, bool receiver, string? argument = null, string environment = "Development", string? supabase = null)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var relativePath = receiver
+        var relativePath = supabase != null ? $"src/Agropecuaria.Cloud.Api/bin/{configuration}/net10.0/Agropecuaria.Cloud.Api.dll" : receiver
             ? $"tools/Agropecuaria.SyncReceiver.Dev/bin/{configuration}/net10.0/Agropecuaria.SyncReceiver.Dev.dll"
             : $"src/Agropecuaria.LocalApi/bin/{configuration}/net10.0/Agropecuaria.LocalApi.dll";
         var info = new ProcessStartInfo("dotnet") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -231,6 +244,7 @@ public sealed class ApiProcessTests
         info.Environment["AGROPECUARIA_WORKSPACE"] = workspace;
         info.Environment["AGROPECUARIA_MASTER_PASSWORD"] = Master;
         info.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
+        if (supabase != null) info.Environment["Supabase__Url"] = supabase;
         info.Environment["Identity__Mode"] = "LocalDevelopment";
         info.Environment["Identity__AllowLegacyLocalForTests"] = "true";
         info.Environment["Sync__Enabled"] = "true";
@@ -238,7 +252,7 @@ public sealed class ApiProcessTests
         info.Environment["SyncReceiver__Port"] = receiverPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         info.Environment["Sync__Endpoint"] = $"http://127.0.0.1:{receiverPort}/sync/events";
         var process = Process.Start(info)!;
-        process.OutputDataReceived += (_, _) => { }; process.ErrorDataReceived += (_, _) => { };
+        process.OutputDataReceived += (_, _) => { }; process.ErrorDataReceived += (_, e) => { if (e.Data != null) errors.Enqueue(e.Data); };
         process.BeginOutputReadLine(); process.BeginErrorReadLine(); return process;
     }
     private static int FreePort()
