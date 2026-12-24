@@ -114,13 +114,12 @@ public sealed class ReplicationTests : IDisposable
     {
         var data = Events(); source.EnrollDevice(new(sourceId.DeviceId, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), true, 0));
         var coordinator = new SyncCoordinator(source, new RevokedTransport(), source); await coordinator.RunOnceAsync();
-        Assert.Equal("Unauthorized", coordinator.Status.ErrorCode); Assert.Equal(3, source.PendingCount());
+        Assert.Equal("device_revoked", coordinator.Status.ErrorCode); Assert.Equal(3, source.PendingCount());
         Assert.Throws<OperationConflict>(() => source.CompleteSale(data.Request with { OperationId = Guid.NewGuid() }, Login(source)));
     }
     private sealed class RevokedTransport : IChangeTransport
     {
         public bool IsConfigured => true;
-        public Task<DeliveryOutcome> ProbeAsync(CancellationToken ct) => Task.FromResult(DeliveryOutcome.Unauthorized);
         public Task<DeliveryOutcome> SendAsync(SyncEnvelope e, CancellationToken ct) => Task.FromResult(DeliveryOutcome.Unauthorized);
         public Task<CloudChangePage> PullAsync(long after, CancellationToken ct) => throw new CloudIdentityRejected();
     }

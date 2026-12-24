@@ -97,18 +97,19 @@ builder.Services.AddSingleton<IReplicationStore>(store);
 var legacyIdentity = builder.Configuration["Identity:Mode"] == "LocalDevelopment";
 if (legacyIdentity && serviceMode) throw new InvalidOperationException("Cuentas locales no permitidas en servicio protegido.");
 if (legacyIdentity && !builder.Configuration.GetValue<bool>("Identity:AllowLegacyLocalForTests"))
-    throw new InvalidOperationException("LocalDevelopment está reservado a pruebas explícitas; la autenticación normal requiere Firebase y autoridad de nube.");
-builder.Services.AddSingleton(new IdentityMode(legacyIdentity));
+    throw new InvalidOperationException("LocalDevelopment está reservado a pruebas explícitas; la autenticación normal requiere el proveedor de identidad y la autoridad de nube.");
+builder.Services.AddSingleton(new IdentityMode(legacyIdentity,
+    builder.Configuration["Sync:Mode"] == "Cloud" && builder.Configuration.GetValue<bool>("Sync:Enabled")));
 builder.Services.AddSingleton(identity);
 Uri? cloudEndpoint = Uri.TryCreate(builder.Configuration["Identity:AuthorityEndpoint"], UriKind.Absolute, out var configuredAuthority) ? configuredAuthority : null;
-if (cloudEndpoint != null && (cloudEndpoint.UserInfo.Length > 0 || (cloudEndpoint.Scheme != "https" && !(cloudEndpoint.Scheme == "http" && cloudEndpoint.IsLoopback))))
-    throw new InvalidOperationException("La autoridad de identidad requiere HTTPS; HTTP solo se permite en loopback de desarrollo.");
-Uri? firebaseEmulator = Uri.TryCreate(builder.Configuration["Firebase:EmulatorEndpoint"], UriKind.Absolute, out var configuredEmulator) ? configuredEmulator : null;
-if (serviceMode && (firebaseEmulator != null || (cloudEndpoint != null && cloudEndpoint.Scheme != "https")))
-    throw new InvalidOperationException("El servicio protegido no admite emuladores ni autoridad HTTP.");
-if (firebaseEmulator != null && (!firebaseEmulator.IsLoopback || firebaseEmulator.Scheme != "http"))
-    throw new InvalidOperationException("Firebase Emulator solo está permitido en loopback de desarrollo.");
-builder.Services.AddSingleton<IFirebaseSignIn>(new FirebaseSignIn(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, builder.Configuration["Firebase:ApiKey"] ?? "", firebaseEmulator));
+Uri? supabase = Uri.TryCreate(builder.Configuration["Supabase:Url"], UriKind.Absolute, out var configuredProject) ? configuredProject : null;
+var publishableKey = builder.Configuration["Supabase:PublishableKey"] ?? "";
+foreach (var remote in new[] { cloudEndpoint, supabase })
+    if (remote != null && (remote.UserInfo.Length > 0 || remote.Scheme != "https" && (serviceMode || remote.Scheme != "http" || !remote.IsLoopback)))
+        throw new InvalidOperationException("La nube requiere HTTPS; HTTP solo se permite en loopback de desarrollo.");
+if (publishableKey.Length > 0 && !publishableKey.StartsWith("sb_publishable_", StringComparison.Ordinal))
+    throw new InvalidOperationException("Este equipo solo admite la clave publicable de Supabase. Retire cualquier clave administrativa.");
+builder.Services.AddSingleton<IIdentityProvider>(new SupabaseIdentity(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, supabase, publishableKey));
 builder.Services.AddSingleton<ICloudAuthority>(new HttpCloudAuthority(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, cloudEndpoint));
 builder.Services.AddSingleton<CloudOperatorService>();
 builder.Services.AddHostedService<CloudSessionWorker>();
@@ -170,17 +171,20 @@ app.Use(async (context, next) =>
         if (gate.Blocked && context.Request.Path != "/health")
         { context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
     }
+    Task Problem(Exception ex, int status, string code) =>
+        Results.Problem(ex.Message, statusCode: status, extensions: new Dictionary<string, object?> { ["code"] = code }).ExecuteAsync(context);
     try { await next(context); }
     catch (RuleViolation ex) { await Results.Problem(ex.Message, statusCode: 400).ExecuteAsync(context); }
     catch (OperationConflict ex) { await Results.Problem(ex.Message, statusCode: 409).ExecuteAsync(context); }
-    catch (LoginRejected ex) { await Results.Problem(ex.Message, statusCode: 401).ExecuteAsync(context); }
-    catch (AccessDenied ex) { await Results.Problem(ex.Message, statusCode: 403).ExecuteAsync(context); }
-    catch (CloudUnavailable ex) { await Results.Problem(ex.Message, statusCode: 503).ExecuteAsync(context); }
-    catch (CloudIdentityRejected ex) { await Results.Problem(ex.Message, statusCode: 401).ExecuteAsync(context); }
+    catch (LoginRejected ex) { await Problem(ex, 401, CloudIdentityRejected.InvalidCredentials); }
+    catch (AccessDenied ex) { await Problem(ex, 403, "access_denied"); }
+    catch (StepUpRequired ex) { await Problem(ex, 403, ex.Code); }
+    catch (CloudUnavailable ex) { await Problem(ex, 503, ex.Code); }
+    catch (CloudIdentityRejected ex) { await Problem(ex, 401, ex.Code); }
     catch (OverflowException) { await Results.Problem("Cantidad o importe fuera de rango.", statusCode: 400).ExecuteAsync(context); }
 });
 app.UseRouting(); app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
-app.MapGet("/health", () => Results.Ok(new { Status = gate.Blocked ? "Maintenance" : "LocalReady", Version = typeof(ServiceGate).Assembly.GetName().Version!.ToString(3), DevelopmentOnly = !serviceMode, Environment = builder.Environment.EnvironmentName, IdentityConfigured = cloudEndpoint != null })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { Status = gate.Blocked ? "Maintenance" : "LocalReady", Version = typeof(ServiceGate).Assembly.GetName().Version!.ToString(3), DevelopmentOnly = !serviceMode, Environment = builder.Environment.EnvironmentName, IdentityConfigured = cloudEndpoint != null && supabase != null })).AllowAnonymous();
 app.MapPost("/api/auth/login", async (LoginRequest request, IOperatorAccounts accounts, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(legacyIdentity ? accounts.Login(request) : await cloud.LoginAsync(request, ct)))
     .AllowAnonymous().RequireRateLimiting("credentials");
@@ -189,8 +193,19 @@ app.MapGet("/api/auth/me", (HttpContext context) =>
     var actor = Actor(context);
     return Results.Ok(new UserView(actor.Id, actor.Username, actor.DisplayName, actor.Role.ToString(), true, actor.MustChangePassword, actor.MaxDiscountBasisPoints, actor.Version));
 }).RequireAuthorization();
-app.MapPost("/api/auth/logout", (HttpContext context, IOperatorAccounts accounts) =>
-{ accounts.Logout(context.Request.Headers.Authorization.ToString()[7..]); return Results.NoContent(); }).RequireAuthorization();
+app.MapPost("/api/auth/logout", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
+{ await cloud.LogoutAsync(Token(context), ct); return Results.NoContent(); }).RequireAuthorization();
+if (!legacyIdentity)
+{
+    var account = app.MapGroup("/api/auth").AllowAnonymous().RequireRateLimiting("credentials");
+    account.MapPost("/mfa/enroll", async (LoginRequest request, CloudOperatorService cloud, CancellationToken ct) => Results.Ok(await cloud.EnrollMfaAsync(request, ct)));
+    account.MapPost("/recovery", async (RecoveryRequest request, CloudOperatorService cloud, CancellationToken ct) =>
+    { await cloud.RequestRecoveryAsync(request.Email, ct); return Results.Accepted(); });
+    account.MapPost("/recovery/confirm", async (RecoverPasswordRequest request, CloudOperatorService cloud, CancellationToken ct) =>
+    { await cloud.RecoverAsync(request, ct); return Results.NoContent(); });
+    app.MapPost("/api/auth/mfa/verify", async (MfaCodeRequest request, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
+    { await cloud.ConfirmMfaAsync(Token(context), request.Code, ct); return Results.NoContent(); }).RequireAuthorization().RequireRateLimiting("credentials");
+}
 app.MapPost("/api/auth/revalidate", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
 {
     if (!legacyIdentity) await cloud.RevalidateSessionAsync(Token(context), ct);
@@ -218,7 +233,7 @@ admin.MapPost("/sync/run", async (SyncCoordinator sync, CancellationToken ct) =>
 { await sync.RunOnceAsync(ct); return Results.Ok(sync.Status); });
 admin.MapPost("/sync/enroll", async (EnrollSyncRequest request, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
 {
-    if (legacyIdentity || !commercialSync) throw new RuleViolation("El registro requiere identidad Firebase y Sync:Mode=Cloud.");
+    if (legacyIdentity || !commercialSync) throw new RuleViolation("El registro requiere identidad de nube y Sync:Mode=Cloud.");
     if (request.RecoveryId.HasValue && !syncEnabled)
         throw new OperationConflict("Configure la sincronización comercial antes de iniciar la recuperación.");
     var registration = store.PrepareEnrollment(request.CanWrite, request.ReplaceWriter, request.RecoveryId);
@@ -238,6 +253,8 @@ admin.MapPost("/users/{id:guid}/reset-password", async (Guid id, ResetPasswordRe
     else await cloud.ResetPasswordAsync(Token(context), id, request.TemporaryPassword, ct);
     return Results.NoContent();
 });
+admin.MapPost("/users/{id:guid}/reset-mfa", async (Guid id, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
+{ await cloud.ResetMfaAsync(Token(context), id, ct); return Results.NoContent(); });
 admin.MapGet("/audit", (HttpContext context, IOperatorAccounts accounts) => Results.Ok(accounts.Audit(Actor(context))));
 admin.MapGet("/cloud-audit", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(await cloud.AuditAsync(Token(context), ct)));

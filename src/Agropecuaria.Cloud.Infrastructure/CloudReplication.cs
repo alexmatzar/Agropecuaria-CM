@@ -140,13 +140,14 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         Device(connection, transaction, actor);
         var head = (long)Scalar(connection, transaction, "SELECT head_cursor FROM cloud_replication WHERE tenant_id=@tenant AND store_id=@store", Scope(actor.TenantId, actor.StoreId))!;
         if (after > head) throw new OperationConflict("Cursor local por delante del servidor; se requiere conciliación.");
+        var members = (long)Scalar(connection, transaction, "SELECT COALESCE(sum(version),0)::bigint FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store", Scope(actor.TenantId, actor.StoreId))!;
         using var command = Command(connection, transaction, """
             SELECT cursor,envelope_json FROM cloud_events WHERE tenant_id=@tenant AND store_id=@store AND cursor>@after AND cursor<=@head
             ORDER BY cursor LIMIT @limit
             """, [.. Scope(actor.TenantId, actor.StoreId), ("after", after), ("head", head), ("limit", limit)]);
         using var reader = command.ExecuteReader(); var changes = new List<CloudChange>();
         while (reader.Read()) changes.Add(new(reader.GetInt64(0), JsonSerializer.Deserialize<SyncEnvelope>(reader.GetString(1))!));
-        return new(after, changes.Count == 0 ? after : changes[^1].Cursor, head, changes);
+        return new(after, changes.Count == 0 ? after : changes[^1].Cursor, head, changes, members);
     }
     private static void Product(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope)
     {

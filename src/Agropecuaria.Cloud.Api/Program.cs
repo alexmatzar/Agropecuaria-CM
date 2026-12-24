@@ -88,11 +88,11 @@ app.Use(async (context, next) =>
     catch (AccessDenied ex) { await Problem(ex.Message, 403, "access_denied"); }
     catch (RuleViolation ex) { await Problem(ex.Message, 400); }
     catch (OperationConflict ex) { await Problem(ex.Message, 409); }
-    catch (CloudUnavailable ex) { await Problem(ex.Message, 503); }
+    catch (CloudUnavailable ex) { await Problem(ex.Message, 503, ex.Code); }
     catch (System.Text.Json.JsonException) { await Problem("Evento JSON inválido.", 400); }
     catch (OverflowException) { await Problem("Cantidad o importe fuera de rango.", 400); }
     catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation) { await Problem("Conflicto de identidad o registro duplicado.", 409); }
-    catch (NpgsqlException ex) when (ex.IsTransient || ex is not PostgresException) { await Problem("Base central temporalmente no disponible.", 503); }
+    catch (NpgsqlException ex) when (ex.IsTransient || ex is not PostgresException) { await Problem("Base central temporalmente no disponible.", 503, CloudUnavailable.Authority); }
 });
 app.UseAuthentication(); app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(new { Status = "CloudAuthorityDevelopment", Directory = "PostgreSQL" })).AllowAnonymous();

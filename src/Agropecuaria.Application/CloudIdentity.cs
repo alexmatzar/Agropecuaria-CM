@@ -2,39 +2,72 @@ using Agropecuaria.Contracts;
 
 namespace Agropecuaria.Application;
 
-public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.") : Exception(message);
-// The account is valid but this operation needs a second factor. It never revokes the session.
-public sealed class StepUpRequired(string code) : Exception(code == Mfa ? "Se requiere el código del segundo factor." : "Confirme esta operación con un código reciente del segundo factor.")
+public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.", TimeSpan? retryAfter = null,
+    string code = CloudUnavailable.Authority) : Exception(message)
 {
-    public const string Mfa = "mfa_required", Recent = "reauthentication_required";
+    public const string NoInternet = "no_internet", Identity = "identity_unavailable", Authority = "authority_unavailable";
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+    public string Code => code;
+}
+// The account is valid but this operation needs a second factor. It never revokes the session by itself.
+public sealed class StepUpRequired(string code) : Exception(code switch
+{
+    Mfa => "Se requiere el código del segundo factor.",
+    Enroll => "La cuenta de administrador debe registrar un segundo factor antes de entrar.",
+    WrongCode => "El código del segundo factor no es válido o venció.",
+    _ => "Confirme esta operación con un código reciente del segundo factor."
+})
+{
+    public const string Mfa = "mfa_required", Enroll = "mfa_enrollment_required", WrongCode = "mfa_invalid_code", Recent = "reauthentication_required";
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     public string Code => code;
 }
-public sealed class CloudIdentityRejected() : Exception("No se pudo validar la cuenta o sus permisos en la nube.");
-public sealed record FirebaseCredentials(string IdToken, string RefreshToken, string Uid);
-public interface IFirebaseSignIn
+// A definitive answer from the provider or the authority. Never used for a network failure.
+public sealed class CloudIdentityRejected(string code = CloudIdentityRejected.Revoked) : Exception(code switch
 {
-    Task<FirebaseCredentials> SignInAsync(string email, string password, CancellationToken ct);
-    Task<FirebaseCredentials> RefreshAsync(string refreshToken, CancellationToken ct);
+    InvalidCredentials => "Correo o contraseña incorrectos.",
+    Expired => "La sesión terminó. Inicie sesión de nuevo.",
+    WrongRecoveryCode => "El código de recuperación no es válido o venció.",
+    _ => "No se pudo validar la cuenta o sus permisos en la nube."
+})
+{
+    public const string InvalidCredentials = "invalid_credentials", Expired = "session_expired", Revoked = "account_revoked", WrongRecoveryCode = "invalid_recovery_code";
+    public string Code => code;
+}
+public sealed record IdentityTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, bool HasMfa);
+// What a terminal may ask an identity provider. It holds only a publishable key, never an administrative one.
+public interface IIdentityProvider
+{
+    Task<IdentityTokens> SignInAsync(string email, string password, CancellationToken ct);
+    Task<IdentityTokens> RefreshAsync(string refreshToken, CancellationToken ct);
+    Task<IdentityTokens> VerifyMfaAsync(string accessToken, string code, CancellationToken ct);
+    Task<MfaEnrollment> EnrollMfaAsync(string accessToken, CancellationToken ct);
+    Task SignOutAsync(string accessToken, CancellationToken ct);
+    Task RequestRecoveryAsync(string email, CancellationToken ct);
+    Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct);
 }
 public interface ICloudAuthority
 {
-    Task<IReadOnlyList<StoreAccess>> DiscoverAsync(string idToken, CancellationToken ct);
-    Task<CloudGrant> AuthorizeAsync(string idToken, CloudAuthorizationRequest request, CancellationToken ct);
-    Task<IReadOnlyList<UserView>> ListUsersAsync(string idToken, Guid tenantId, Guid storeId, CancellationToken ct);
-    Task<UserView> CreateUserAsync(string idToken, Guid tenantId, Guid storeId, CreateUserRequest request, CancellationToken ct);
-    Task<UserView> UpdateUserAsync(string idToken, Guid tenantId, Guid storeId, Guid userId, UpdateUserRequest request, CancellationToken ct);
-    Task ResetPasswordAsync(string idToken, Guid tenantId, Guid storeId, Guid userId, string password, CancellationToken ct);
-    Task ChangePasswordAsync(string idToken, Guid tenantId, Guid storeId, string password, CancellationToken ct);
+    Task<IReadOnlyList<StoreAccess>> DiscoverAsync(string accessToken, CancellationToken ct);
+    Task<CloudGrant> AuthorizeAsync(string accessToken, CloudAuthorizationRequest request, CancellationToken ct);
+    Task<IReadOnlyList<UserView>> ListUsersAsync(string accessToken, Guid tenantId, Guid storeId, CancellationToken ct);
+    Task<UserView> CreateUserAsync(string accessToken, Guid tenantId, Guid storeId, CreateUserRequest request, CancellationToken ct);
+    Task<UserView> UpdateUserAsync(string accessToken, Guid tenantId, Guid storeId, Guid userId, UpdateUserRequest request, CancellationToken ct);
+    Task ResetPasswordAsync(string accessToken, Guid tenantId, Guid storeId, Guid userId, string password, CancellationToken ct);
+    Task ResetMfaAsync(string accessToken, Guid tenantId, Guid storeId, Guid userId, CancellationToken ct);
+    Task ChangePasswordAsync(string accessToken, Guid tenantId, Guid storeId, ChangePasswordRequest request, CancellationToken ct);
 }
+// Uid is the internal principal, not the provider's subject.
 public sealed record CachedCloudSession(string TokenHash, string Uid, string RefreshToken);
 public interface ICloudSessionCache
 {
     LoginResult BeginCloudSession(CloudGrant grant, string refreshToken);
     OperatorIdentity? AuthenticateCloudSession(string token);
+    bool HasExpired(string token);
     CachedCloudSession? GetCloudSession(string token);
     IReadOnlyList<CachedCloudSession> ActiveCloudSessions();
-    void RenewCloudSession(CachedCloudSession session, CloudGrant grant, string refreshToken);
+    void SaveRefreshToken(CachedCloudSession session, string refreshToken);
+    void RenewCloudSession(CachedCloudSession session, CloudGrant grant);
     void RevokeCloudUser(Guid userId);
     void RevokeCloudSession(CachedCloudSession session);
 }

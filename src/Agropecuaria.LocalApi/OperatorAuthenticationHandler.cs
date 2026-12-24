@@ -28,4 +28,12 @@ public sealed class OperatorAuthenticationHandler(IOptionsMonitor<Authentication
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
             new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), Scheme.Name)));
     }
+    // Tells the register whether the offline lease ran out or access was withdrawn.
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        var header = Request.Headers.Authorization.ToString();
+        var expired = !mode.LegacyDevelopment && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) && cloud.HasExpired(header[7..]);
+        return Results.Problem(expired ? "La sesión venció. Inicie sesión con conexión." : "Sesión inválida o cerrada.", statusCode: 401,
+            extensions: new Dictionary<string, object?> { ["code"] = expired ? CloudIdentityRejected.Expired : "session_revoked" }).ExecuteAsync(Context);
+    }
 }

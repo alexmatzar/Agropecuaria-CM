@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agropecuaria.Application;
 using Agropecuaria.Contracts;
+using Agropecuaria.Domain;
 
 namespace Agropecuaria.Infrastructure;
 
@@ -25,8 +27,10 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
         Send<UserView>(token, HttpMethod.Patch, $"{Scope(tenant, store)}/{id}", request, ct);
     public async Task ResetPasswordAsync(string token, Guid tenant, Guid store, Guid id, string password, CancellationToken ct) =>
         await Send<object>(token, HttpMethod.Post, $"{Scope(tenant, store)}/{id}/reset-password", new ResetPasswordRequest(password), ct);
-    public async Task ChangePasswordAsync(string token, Guid tenant, Guid store, string password, CancellationToken ct) =>
-        await Send<object>(token, HttpMethod.Post, $"{Scope(tenant, store)}/me/password", new ResetPasswordRequest(password), ct);
+    public async Task ResetMfaAsync(string token, Guid tenant, Guid store, Guid id, CancellationToken ct) =>
+        await Send<object>(token, HttpMethod.Post, $"{Scope(tenant, store)}/{id}/reset-mfa", null, ct);
+    public async Task ChangePasswordAsync(string token, Guid tenant, Guid store, ChangePasswordRequest request, CancellationToken ct) =>
+        await Send<object>(token, HttpMethod.Post, $"{Scope(tenant, store)}/me/password", request, ct);
 
     private async Task<T> Send<T>(string token, HttpMethod method, string path, object? value, CancellationToken ct)
     {
@@ -37,13 +41,31 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (value != null) request.Content = JsonContent.Create(value);
             using var response = await http.SendAsync(request, ct);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) throw new CloudIdentityRejected();
-            if (response.StatusCode == HttpStatusCode.Conflict) throw new Agropecuaria.Domain.OperationConflict("La operación de usuarios entra en conflicto con el estado de nube.");
-            if (response.StatusCode == HttpStatusCode.BadRequest) throw new Agropecuaria.Domain.RuleViolation("Solicitud de usuarios inválida.");
-            if (!response.IsSuccessStatusCode) throw new CloudUnavailable();
-            return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new CloudUnavailable();
+            if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw Unavailable();
+            throw await Failure(response, ct);
         }
-        catch (HttpRequestException) { throw new CloudUnavailable(); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new CloudUnavailable(); }
+        catch (HttpRequestException ex) { throw CloudHttp.Unreachable(CloudUnavailable.Authority, Message, ex); }
+        catch (JsonException) { throw Unavailable(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw CloudHttp.Unreachable(CloudUnavailable.Authority, Message); }
+    }
+    private const string Message = "La autoridad central no está disponible.";
+    private static CloudUnavailable Unavailable() => new(Message);
+
+    // Only an answer that this authority signs with its own codes changes the session. A proxy's 401 or 403 is an outage.
+    private static async Task<Exception> Failure(HttpResponseMessage response, CancellationToken ct)
+    {
+        var problem = default(JsonElement);
+        try { problem = await response.Content.ReadFromJsonAsync<JsonElement>(ct); } catch (Exception ex) when (ex is JsonException or NotSupportedException) { }
+        string? Text(string name) => problem.ValueKind == JsonValueKind.Object && problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return (response.StatusCode, Text("code")) switch
+        {
+            (HttpStatusCode.Unauthorized, _) when response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Bearer") => new CloudIdentityRejected(CloudIdentityRejected.Expired),
+            (HttpStatusCode.Forbidden, "access_denied") => new AccessDenied(),
+            (HttpStatusCode.Forbidden, StepUpRequired.Mfa or StepUpRequired.Recent) => new StepUpRequired(Text("code")!),
+            (HttpStatusCode.Conflict, _) => new OperationConflict(Text("detail") ?? "La operación de usuarios entra en conflicto con el estado de nube."),
+            (HttpStatusCode.BadRequest, _) => new RuleViolation(Text("detail") ?? "Solicitud de usuarios inválida."),
+            (_, CloudUnavailable.Identity) => new CloudUnavailable("El proveedor de identidad no está disponible.", CloudHttp.RetryAfter(response), CloudUnavailable.Identity),
+            _ => new CloudUnavailable(Message, CloudHttp.RetryAfter(response))
+        };
     }
 }

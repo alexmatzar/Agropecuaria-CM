@@ -9,6 +9,8 @@ namespace Agropecuaria.Infrastructure;
 
 public sealed partial class SqlitePosStore
 {
+    // firebase_uid is the historical column name of the internal principal. Renaming it would change the schema
+    // that installed services and existing backups require, without changing any data.
     private static void InitializeCloudSecurity(SqliteConnection connection, SqliteTransaction transaction) => Execute(connection, transaction, """
         ALTER TABLE operators ADD COLUMN firebase_uid TEXT;
         ALTER TABLE operators ADD COLUMN cloud_version INTEGER NOT NULL DEFAULT 0;
@@ -31,7 +33,7 @@ public sealed partial class SqlitePosStore
         Execute(connection, transaction, "INSERT INTO sessions VALUES($token,$user,$expiry,$expiry)",
             ("$token", hash), ("$user", grant.User.Id.ToString()), ("$expiry", Timestamp(grant.OfflineUntilUtc)));
         Execute(connection, transaction, "INSERT INTO cloud_sessions VALUES($hash,$uid,$refresh,$validated)",
-            ("$hash", hash), ("$uid", grant.FirebaseUid), ("$refresh", refreshToken), ("$validated", Timestamp(grant.ValidatedAtUtc)));
+            ("$hash", hash), ("$uid", grant.PrincipalId), ("$refresh", refreshToken), ("$validated", Timestamp(grant.ValidatedAtUtc)));
         AuditWrite(connection, transaction, grant.User.Id, "CloudLoginSucceeded", grant.User.Id, Now);
         transaction.Commit(); return new(token, grant.OfflineUntilUtc, grant.User);
     }
@@ -46,6 +48,12 @@ public sealed partial class SqlitePosStore
         if (id == null) return null;
         var row = FindOperator(connection, transaction, "id", id);
         return row is not { Active: true } ? null : new(row.Id, row.Username, row.DisplayName, row.Role, row.MustChange, row.MaxDiscountBasisPoints, row.Version) { SessionHash = TokenHash(token) };
+    }
+    // A revoked session leaves no row; an expired one does until the next login.
+    public bool HasExpired(string token)
+    {
+        using var connection = Open();
+        return Scalar(connection, null, "SELECT 1 FROM sessions WHERE token_hash=$hash AND expires_at<=$now", ("$hash", TokenHash(token)), ("$now", Timestamp(Now))) != null;
     }
     public CachedCloudSession? GetCloudSession(string token)
     {
@@ -62,17 +70,22 @@ public sealed partial class SqlitePosStore
         while (reader.Read()) result.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
         return result;
     }
-    public void RenewCloudSession(CachedCloudSession session, CloudGrant grant, string refreshToken)
+    public void SaveRefreshToken(CachedCloudSession session, string refreshToken)
+    {
+        using var connection = Open(); Execute(connection, null, "UPDATE cloud_sessions SET refresh_token=$refresh WHERE token_hash=$hash",
+            ("$refresh", refreshToken), ("$hash", session.TokenHash));
+    }
+    public void RenewCloudSession(CachedCloudSession session, CloudGrant grant)
     {
         ValidateGrant(grant);
-        if (session.Uid != grant.FirebaseUid) throw new CloudIdentityRejected();
+        if (session.Uid != grant.PrincipalId) throw new CloudIdentityRejected();
         using var connection = Open(); using var transaction = connection.BeginTransaction();
         if (Scalar(connection, transaction, "SELECT token_hash FROM cloud_sessions WHERE token_hash=$hash", ("$hash", session.TokenHash)) == null) return;
         CacheGrant(connection, transaction, grant);
         Execute(connection, transaction, "UPDATE sessions SET expires_at=$expires,idle_expires_at=$expires WHERE token_hash=$hash",
             ("$expires", Timestamp(grant.OfflineUntilUtc)), ("$hash", session.TokenHash));
-        Execute(connection, transaction, "UPDATE cloud_sessions SET refresh_token=$refresh,last_validated_at=$validated WHERE token_hash=$hash",
-            ("$refresh", refreshToken), ("$validated", Timestamp(grant.ValidatedAtUtc)), ("$hash", session.TokenHash));
+        Execute(connection, transaction, "UPDATE cloud_sessions SET last_validated_at=$validated WHERE token_hash=$hash",
+            ("$validated", Timestamp(grant.ValidatedAtUtc)), ("$hash", session.TokenHash));
         transaction.Commit();
     }
     public void RevokeCloudUser(Guid userId)
@@ -87,7 +100,7 @@ public sealed partial class SqlitePosStore
     }
     private void ValidateGrant(CloudGrant grant)
     {
-        if (grant.TenantId != identity.TenantId || grant.StoreId != identity.StoreId || string.IsNullOrWhiteSpace(grant.FirebaseUid) ||
+        if (grant.TenantId != identity.TenantId || grant.StoreId != identity.StoreId || string.IsNullOrWhiteSpace(grant.PrincipalId) ||
             grant.User.MaxDiscountBasisPoints is < 0 or > 10000 ||
             grant.User.Role != "Cashier" && grant.User.MaxDiscountBasisPoints != 0 ||
             grant.User.Id == Guid.Empty || !grant.User.IsActive || grant.MembershipVersion < 1 ||
@@ -98,15 +111,15 @@ public sealed partial class SqlitePosStore
     private static void CacheGrant(SqliteConnection connection, SqliteTransaction transaction, CloudGrant grant)
     {
         var savedUid = Scalar(connection, transaction, "SELECT firebase_uid FROM operators WHERE id=$id", ("$id", grant.User.Id.ToString()));
-        if (savedUid != null && (savedUid is not string || (string)savedUid != grant.FirebaseUid)) throw new CloudIdentityRejected();
-        var current = Scalar(connection, transaction, "SELECT cloud_version FROM operators WHERE firebase_uid=$uid", ("$uid", grant.FirebaseUid));
+        if (savedUid != null && (savedUid is not string || (string)savedUid != grant.PrincipalId)) throw new CloudIdentityRejected();
+        var current = Scalar(connection, transaction, "SELECT cloud_version FROM operators WHERE firebase_uid=$uid", ("$uid", grant.PrincipalId));
         if (current is long version && version > grant.MembershipVersion) throw new CloudIdentityRejected();
         Execute(connection, transaction, """
             INSERT INTO operators(id,username,display_name,role,password_hash,active,must_change,firebase_uid,cloud_version,max_discount_bps)
             VALUES($id,$username,$name,$role,'',1,$change,$uid,$version,$limit)
             ON CONFLICT(id) DO UPDATE SET username=$username,display_name=$name,role=$role,active=1,must_change=$change,cloud_version=$version,max_discount_bps=$limit
             """, ("$id", grant.User.Id.ToString()), ("$username", grant.User.Username), ("$name", grant.User.DisplayName),
-            ("$role", grant.User.Role), ("$change", grant.User.MustChangePassword ? 1 : 0), ("$uid", grant.FirebaseUid), ("$version", grant.MembershipVersion),
+            ("$role", grant.User.Role), ("$change", grant.User.MustChangePassword ? 1 : 0), ("$uid", grant.PrincipalId), ("$version", grant.MembershipVersion),
             ("$limit", grant.User.MaxDiscountBasisPoints));
     }
 }

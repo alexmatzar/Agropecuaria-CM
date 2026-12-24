@@ -206,7 +206,7 @@ public sealed class SaleAdjustmentTests : IDisposable
         Assert.Equal(8550, receipt.TotalMinor);
         Assert.Equal(500, db.CashEntries(drawer.OperationId, 1, cashier).Single().DiscountLimitBasisPoints);
         db.RenewCloudSession(db.GetCloudSession(login.AccessToken)!, grant with
-            { User = user with { MaxDiscountBasisPoints = 0, Version = 2 }, MembershipVersion = 2 }, "next");
+            { User = user with { MaxDiscountBasisPoints = 0, Version = 2 }, MembershipVersion = 2 });
         Assert.Throws<AccessDenied>(() => db.CompleteSale(sale with { OperationId = Guid.NewGuid() }, cashier));
         var latest = db.AuthenticateCloudSession(login.AccessToken)!;
         Assert.Throws<AccessDenied>(() => db.CompleteSale(sale with { OperationId = Guid.NewGuid() }, latest));

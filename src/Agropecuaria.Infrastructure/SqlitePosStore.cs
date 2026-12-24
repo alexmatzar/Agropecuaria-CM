@@ -14,6 +14,9 @@ namespace Agropecuaria.Infrastructure;
 public sealed partial class SqlitePosStore(string databasePath, InstallationIdentity identity,
     byte[]? databaseKey = null, TimeProvider? timeProvider = null, bool existingOnly = false) : IPosStore, IOutbox, IOperatorAccounts, ICloudSessionCache
 {
+    // Raised after commit so a sale never waits for the network.
+    public SyncSignal EventsCommitted { get; } = new();
+    public SyncSignal PageApplied { get; } = new();
     private SqliteConnection Open() => SqliteDatabase.Open(databasePath, databaseKey, existingOnly: existingOnly);
 
     public void Initialize()
@@ -260,6 +263,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         Execute(connection, transaction, "INSERT INTO outbox(event_id,kind,payload,created_at) VALUES($id,$kind,$payload,$time)",
             ("$id", operationId.ToString()), ("$kind", kind), ("$payload", serializedPayload), ("$time", now.ToString("O")));
         transaction.Commit();
+        EventsCommitted.Raise();
         return result;
     }
 

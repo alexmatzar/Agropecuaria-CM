@@ -52,15 +52,16 @@ try
             if (File.Exists(dbPath)) throw new IOException("No se modifica el negocio de una base existente. Use una instalación nueva para reemplazo o recuperación.");
             var endpoint = new Uri(Required("Identity__AuthorityEndpoint"));
             if (endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && endpoint.IsLoopback)) throw new ArgumentException("La autoridad debe usar HTTPS.");
-            var emulatorText = Environment.GetEnvironmentVariable("Firebase__EmulatorEndpoint");
-            var emulator = emulatorText == null ? null : new Uri(emulatorText);
-            if (emulator != null && (!emulator.IsLoopback || emulator.Scheme != "http")) throw new ArgumentException("Emulador no permitido.");
+            var project = new Uri(Required("Supabase__Url")); var publishable = Required("Supabase__PublishableKey");
+            if (project.Scheme != "https" && !(project.Scheme == "http" && project.IsLoopback)) throw new ArgumentException("El proveedor de identidad debe usar HTTPS.");
+            if (!publishable.StartsWith("sb_publishable_", StringComparison.Ordinal)) throw new ArgumentException("Use solo la clave publicable. Nunca una clave administrativa.");
             using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) })
             {
-                var provider = new FirebaseSignIn(http, Required("Firebase__ApiKey"), emulator);
+                var provider = new SupabaseIdentity(http, project, publishable);
                 var authority = new HttpCloudAuthority(http, endpoint);
                 var credentials = await provider.SignInAsync(Required("AGROPECUARIA_ENROLL_EMAIL"), Required("AGROPECUARIA_ENROLL_PASSWORD"), default);
-                var memberships = await authority.DiscoverAsync(credentials.IdToken, default);
+                var memberships = await authority.DiscoverAsync(credentials.AccessToken, default);
+                await provider.SignOutAsync(credentials.AccessToken, default);
                 var selectedId = Environment.GetEnvironmentVariable("AGROPECUARIA_ENROLL_STORE_ID");
                 var selected = memberships.Count == 1 && selectedId == null ? memberships[0] : memberships.SingleOrDefault(m => m.StoreId.ToString() == selectedId);
                 if (selected == null) throw new ArgumentException("No hay una sucursal única. Configure AGROPECUARIA_ENROLL_STORE_ID con una sucursal autorizada.");

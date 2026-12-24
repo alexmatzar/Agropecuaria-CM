@@ -25,6 +25,7 @@ internal static class SupabaseAuthentication
             options.MetadataAddress = Issuer(project) + "/.well-known/openid-configuration";
             options.RequireHttpsMetadata = !project.IsLoopback;
             options.AutomaticRefreshInterval = TimeSpan.FromMinutes(10);
+            options.RefreshInterval = TimeSpan.FromSeconds(30);
             options.TokenValidationParameters = new()
             {
                 ValidIssuer = Issuer(project), ValidAudience = "authenticated",
@@ -50,9 +51,10 @@ internal static class SupabaseAuthentication
                     if (directory.Principal(subject.ToString()) is { } principal) claims.Add(new(ClaimTypes.NameIdentifier, principal));
                     context.Principal = new(new ClaimsIdentity(claims, context.Scheme.Name));
                 },
-                // Missing signing keys are an outage, not a revocation: the terminal keeps its granted offline lease.
-                OnAuthenticationFailed = context => context.Exception is SecurityTokenException or ArgumentException
-                    ? Task.CompletedTask : throw (context.Exception is CloudUnavailable ? context.Exception : new CloudUnavailable("No se pudieron obtener las claves del proveedor de identidad."))
+                // Missing keys are an outage, not a revocation: the terminal keeps its granted lease and asks again.
+                // This includes a key that Supabase rotated a moment ago and this process has not downloaded yet.
+                OnAuthenticationFailed = context => context.Exception is SecurityTokenException and not SecurityTokenSignatureKeyNotFoundException or ArgumentException
+                    ? Task.CompletedTask : throw (context.Exception as CloudUnavailable ?? new CloudUnavailable("No se pudieron obtener las claves del proveedor de identidad.", code: CloudUnavailable.Identity))
             };
         });
 

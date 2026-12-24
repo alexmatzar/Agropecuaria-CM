@@ -21,6 +21,8 @@ public interface IDeviceAuthority
 }
 public interface IChangeTransport : ISyncTransport
 {
+    // Every cycle ends with a pull, which already detects an outage or a revoked device.
+    Task<DeliveryOutcome> ISyncTransport.ProbeAsync(CancellationToken cancellationToken) => Task.FromResult(DeliveryOutcome.Accepted);
     Task<CloudChangePage> PullAsync(long after, CancellationToken ct);
 }
 public sealed class ReplicationRejected : Exception

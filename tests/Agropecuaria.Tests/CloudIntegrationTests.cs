@@ -5,20 +5,20 @@ using Xunit;
 
 namespace Agropecuaria.Tests;
 
-[Trait("Category", "CloudIntegration")]
+[Trait("Category", "Supabase")]
 public sealed class CloudIntegrationTests
 {
     [Fact]
     public async Task OfflinePhotosShareOneObjectAndReachAnotherEncryptedTerminal()
     {
-        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        using var demo = new IdentityIntegrationTests.Demo();
         await demo.BootstrapAsync();
         demo.StartAuthority();
         await demo.WaitForAuthorityAsync();
         using var source = demo.StartTerminal(commercial: true);
         var http = source.Http;
         await demo.ReadyAsync(http);
-        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(http);
         (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
         demo.StopAuthority();
         var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
@@ -39,10 +39,10 @@ public sealed class CloudIntegrationTests
         demo.StartAuthority();
         await AutomaticallySynchronized(http);
         await ImagesReady(http);
-        Assert.Single(Directory.GetFiles(Path.Combine(Path.GetDirectoryName(source.Workspace)!, "image-objects"), "*.webp", SearchOption.AllDirectories));
+        Assert.Equal(1, demo.Database.Scalar<long>("SELECT count(DISTINCT hash) FROM cloud_product_images"));
         using var replica = demo.StartTerminal(commercial: true);
         await demo.ReadyAsync(replica.Http);
-        await FirebaseIntegrationTests.Login(replica.Http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(replica.Http);
         (await replica.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
         await Synchronized(replica.Http);
         await ImagesReady(replica.Http);
@@ -70,7 +70,7 @@ public sealed class CloudIntegrationTests
     [Fact]
     public async Task OfflineBackupRecoversInANewProcessAfterTheOriginalTerminalIsLost()
     {
-        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        using var demo = new IdentityIntegrationTests.Demo();
         await demo.BootstrapAsync();
         demo.StartAuthority();
         var product = new CreateProductRequest(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5, [new("Pound", 500)]);
@@ -83,7 +83,7 @@ public sealed class CloudIntegrationTests
             original = source.Workspace;
             var client = source.Http;
             await demo.ReadyAsync(client);
-            await FirebaseIntegrationTests.Login(client, demo.Email, demo.Password);
+            await demo.LoginOwnerAsync(client);
             (await client.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
             (await client.PostAsJsonAsync("api/products", product)).EnsureSuccessStatusCode();
             await Synchronized(client);
@@ -103,7 +103,7 @@ public sealed class CloudIntegrationTests
         demo.StartAuthority();
         await demo.WaitForAuthorityAsync();
         await demo.ReadyAsync(http);
-        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(http);
         Assert.Equal(HttpStatusCode.Conflict, (await http.GetAsync("api/products")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, true))).StatusCode);
         var staged = (await http.GetFromJsonAsync<RecoveryResponse>("api/admin/recovery"))!.Recovery!;
@@ -123,12 +123,12 @@ public sealed class CloudIntegrationTests
     }
 
     [Fact]
-    public async Task RealFirebasePostgresAndLocalHttpRecoverOfflineSalesIntoFreshTerminal()
+    public async Task RealSupabaseAndLocalHttpRecoverOfflineSalesIntoFreshTerminal()
     {
-        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        using var demo = new IdentityIntegrationTests.Demo();
         await demo.BootstrapAsync(); demo.StartAuthority();
         using var source = demo.StartTerminal(commercial: true); await demo.ReadyAsync(source.Http);
-        await FirebaseIntegrationTests.Login(source.Http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(source.Http);
         (await source.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
         var product = new CreateProductRequest(Guid.NewGuid(), Guid.NewGuid(), "Concentrado", "Weight", "Quintal", 5,
             [new("Pound", 500)], new("001234567890", "Alimento", "Marca", "Prueba"));
@@ -167,7 +167,7 @@ public sealed class CloudIntegrationTests
         Assert.Equal(581_500_000, Assert.Single((await source.Http.GetFromJsonAsync<List<ProductView>>("api/products"))!).StockBase);
         demo.StartAuthority(); await AutomaticallySynchronized(source.Http);
         using var reader = demo.StartTerminal(commercial: true); await demo.ReadyAsync(reader.Http);
-        await FirebaseIntegrationTests.Login(reader.Http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(reader.Http);
         (await reader.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
         await Synchronized(reader.Http);
         Assert.Equal(HttpStatusCode.Conflict, (await reader.Http.PostAsJsonAsync("api/admin/inventory", purchase)).StatusCode);
@@ -186,7 +186,7 @@ public sealed class CloudIntegrationTests
         Assert.Equal(HttpStatusCode.Conflict, (await reader.Http.PostAsJsonAsync("api/sales", request)).StatusCode);
 
         using var replacement = demo.StartTerminal(commercial: true); await demo.ReadyAsync(replacement.Http);
-        await FirebaseIntegrationTests.Login(replacement.Http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(replacement.Http);
         (await replacement.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, true))).EnsureSuccessStatusCode();
         await Synchronized(replacement.Http);
         (await source.Http.PostAsync("api/admin/sync/run", null)).EnsureSuccessStatusCode();
@@ -204,13 +204,13 @@ public sealed class CloudIntegrationTests
     [Fact]
     public async Task OfflineDiscountRefundAndVoidAutomaticallyReconcileInADifferentTerminal()
     {
-        using var demo = new FirebaseIntegrationTests.Demo(usePostgres: true);
+        using var demo = new IdentityIntegrationTests.Demo();
         await demo.BootstrapAsync();
         demo.StartAuthority();
         using var source = demo.StartTerminal(commercial: true);
         var http = source.Http;
         await demo.ReadyAsync(http);
-        await FirebaseIntegrationTests.Login(http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(http);
         (await http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();
         var id = Guid.NewGuid();
         var product = new CreateProductRequest(Guid.NewGuid(), id, "Alimento", "Weight", "Quintal", 5, [new("Pound", 500)]);
@@ -247,7 +247,7 @@ public sealed class CloudIntegrationTests
         await AutomaticallySynchronized(http);
         using var reader = demo.StartTerminal(commercial: true);
         await demo.ReadyAsync(reader.Http);
-        await FirebaseIntegrationTests.Login(reader.Http, demo.Email, demo.Password);
+        await demo.LoginOwnerAsync(reader.Http);
         (await reader.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(false, false))).EnsureSuccessStatusCode();
         await Synchronized(reader.Http);
         var detail = (await reader.Http.GetFromJsonAsync<SaleDetails>(path))!;

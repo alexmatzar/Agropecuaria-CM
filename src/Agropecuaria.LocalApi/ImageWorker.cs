@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using Agropecuaria.Application;
 using Agropecuaria.Contracts;
 using Agropecuaria.Infrastructure;
@@ -20,17 +21,21 @@ public sealed class ImageWorker(ServiceGate gate, SqlitePosStore store, IImageTr
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await gate.WaitAsync(stoppingToken);
-        var failures = 0;
+        var schedule = new SyncSchedule(store.PageApplied);
+        NetworkChange.NetworkAvailabilityChanged += (_, e) => { if (e.IsAvailable) schedule.Network.Raise(); };
         while (!stoppingToken.IsCancellationRequested)
         {
-            var interval = 2;
+            var run = new SyncRun(true);
+            TimeSpan? idle = null;
             string? current = null;
             try
             {
                 if (!transport.IsConfigured) state = "NotConfigured";
                 else
                 {
-                    for (var i = 0; i < 8 && store.NextImage() is { } next; i++)
+                    // Each photo is tried once per cycle, even if its deferral expires meanwhile.
+                    var tried = new HashSet<string>();
+                    while (store.NextImage() is { } next && tried.Add(next.Hash))
                     {
                         current = next.Hash;
                         state = "Syncing";
@@ -48,9 +53,10 @@ public sealed class ImageWorker(ServiceGate gate, SqlitePosStore store, IImageTr
                         current = null;
                     }
                     var counts = store.ImageStatus(state);
-                    state = counts.PendingUploads + counts.PendingDownloads == 0 ? "UpToDate" : "Pending";
+                    state = counts.PendingUploads + counts.PendingDownloads > 0 ? "Pending" : "UpToDate";
+                    // A photo that its till has not uploaded yet waits for the next pull; it must not poll the cloud.
+                    if (counts.PendingUploads > 0) idle = TimeSpan.FromSeconds(10); // DeferImage uses the same delay.
                 }
-                failures = 0;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -62,10 +68,9 @@ public sealed class ImageWorker(ServiceGate gate, SqlitePosStore store, IImageTr
                     try { store.DeferImage(current); }
                     catch (Exception) { log.LogWarning("No se pudo reprogramar la imagen."); }
                 }
-                failures = Math.Min(failures + 1, 5);
-                interval = Math.Min(60, 2 << failures);
+                run = new(false, (ex as CloudUnavailable)?.RetryAfter);
             }
-            await Task.Delay(TimeSpan.FromSeconds(interval + Random.Shared.NextDouble()), stoppingToken);
+            await schedule.WaitAsync(run, stoppingToken, idle);
         }
     }
 }

@@ -30,7 +30,7 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
         // A concurrent request may have created it. Never reset the password of an existing identity.
         if (await Matches(subject, principal, email, ct)) return subject;
         if (code == "email_exists") throw new CloudAccountConflict();
-        throw new CloudUnavailable("No se completó el proveedor de cuentas; la solicitud permanece registrada para reintentar.");
+        throw new CloudUnavailable("No se completó el proveedor de cuentas; la solicitud permanece registrada para reintentar.", code: CloudUnavailable.Identity);
     }
 
     // Only app_metadata counts: the user can edit user_metadata.
@@ -38,7 +38,7 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
     {
         var (status, code, user) = await supabase.AuthAsync(HttpMethod.Get, "admin/users/" + subject, null, null, ct);
         if (code == "user_not_found") return false;
-        if (status != HttpStatusCode.OK) throw new CloudUnavailable();
+        if (status != HttpStatusCode.OK) throw Unavailable();
         if (!string.Equals(user.GetProperty("email").GetString(), email, StringComparison.OrdinalIgnoreCase) ||
             !user.GetProperty("app_metadata").TryGetProperty("principal", out var owner) || owner.GetString() != principal ||
             user.TryGetProperty("banned_until", out var banned) && banned.ValueKind == JsonValueKind.String && banned.GetDateTimeOffset() > DateTimeOffset.UtcNow)
@@ -52,7 +52,7 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
         var (status, code, _) = await supabase.AuthAsync(HttpMethod.Get, "user", null, userToken, ct);
         if (status == HttpStatusCode.OK) return true;
         if (code is "session_not_found" or "session_expired" or "user_banned" or "user_not_found" or "bad_jwt") return false;
-        throw new CloudUnavailable();
+        throw Unavailable();
     }
 
     // The provider checks the current password and requires aal2 when the account has a verified factor.
@@ -66,7 +66,7 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
             "same_password" => new RuleViolation("La contraseña nueva debe ser distinta."),
             "weak_password" => new RuleViolation("El proveedor de identidad rechazó la contraseña por débil."),
             "insufficient_aal" => new StepUpRequired(StepUpRequired.Mfa),
-            _ => new CloudUnavailable()
+            _ => Unavailable()
         };
     }
 
@@ -75,17 +75,18 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
     {
         var (status, code, _) = await supabase.AuthAsync(HttpMethod.Put, "admin/users/" + subject, new { password }, null, ct);
         if (code == "weak_password") throw new RuleViolation("El proveedor de identidad rechazó la contraseña por débil.");
-        if (status != HttpStatusCode.OK) throw new CloudUnavailable();
+        if (status != HttpStatusCode.OK) throw Unavailable();
     }
 
     public async Task RemoveFactorsAsync(string subject, CancellationToken ct)
     {
         var (status, _, factors) = await supabase.AuthAsync(HttpMethod.Get, $"admin/users/{subject}/factors", null, null, ct);
-        if (status != HttpStatusCode.OK) throw new CloudUnavailable();
+        if (status != HttpStatusCode.OK) throw Unavailable();
         foreach (var factor in factors.EnumerateArray())
         {
             var (removed, code, _) = await supabase.AuthAsync(HttpMethod.Delete, $"admin/users/{subject}/factors/{factor.GetProperty("id").GetString()}", null, null, ct);
-            if (removed != HttpStatusCode.OK && code != "mfa_factor_not_found") throw new CloudUnavailable();
+            if (removed != HttpStatusCode.OK && code != "mfa_factor_not_found") throw Unavailable();
         }
     }
+    private static CloudUnavailable Unavailable() => new("El proveedor de identidad no está disponible.", code: CloudUnavailable.Identity);
 }

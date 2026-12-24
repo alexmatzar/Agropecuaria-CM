@@ -1,29 +1,27 @@
+using System.Net.NetworkInformation;
 using Agropecuaria.Application;
+using Agropecuaria.Infrastructure;
 
 namespace Agropecuaria.LocalApi;
 
-public sealed class SyncWorker(ServiceGate gate, SyncCoordinator coordinator, ILogger<SyncWorker> logger) : BackgroundService
+public sealed class SyncWorker(ServiceGate gate, SyncCoordinator coordinator, SqlitePosStore store, ILogger<SyncWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await gate.WaitAsync(stoppingToken);
-        var failures = 0;
+        var schedule = new SyncSchedule(store.EventsCommitted);
+        NetworkChange.NetworkAvailabilityChanged += (_, e) => { if (e.IsAvailable) schedule.Network.Raise(); };
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                await coordinator.RunOnceAsync(stoppingToken);
-                failures = coordinator.Status.State is "Offline" or "AttentionRequired" ? Math.Min(failures + 1, 5) : 0;
-            }
+            var run = new SyncRun(false);
+            try { run = await coordinator.RunOnceAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
                 // Keep the local POS running; never discard a pending event.
                 logger.LogError(ex, "Error interno de sincronización; los pendientes permanecen en SQLite.");
-                failures = Math.Min(failures + 1, 5);
             }
-            var delay = TimeSpan.FromSeconds(Math.Min(60, 2 * Math.Pow(2, failures)) + Random.Shared.NextDouble());
-            try { await Task.Delay(delay, stoppingToken); }
+            try { await schedule.WaitAsync(run, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
         }
     }

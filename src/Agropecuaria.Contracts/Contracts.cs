@@ -17,7 +17,12 @@ public sealed record SyncAcknowledgement(Guid EventId);
 public sealed record SyncStatus(string State, long PendingCount, DateTimeOffset? LastSuccessUtc,
     string? ErrorCode);
 
-public sealed record LoginRequest(string Username, string Password);
+public sealed record LoginRequest(string Username, string Password, string? MfaCode = null);
+public sealed record MfaCodeRequest(string Code);
+// Shown once so the person can add it to an authenticator app. It is never stored on the terminal.
+public sealed record MfaEnrollment(string Secret, string Uri);
+public sealed record RecoveryRequest(string Email);
+public sealed record RecoverPasswordRequest(string Email, string Code, string NewPassword, string? MfaCode = null);
 public sealed record LoginResult(string AccessToken, DateTimeOffset ExpiresAtUtc, UserView User);
 public sealed record UserView(Guid Id, string Username, string DisplayName, string Role, bool IsActive, bool MustChangePassword,
     int MaxDiscountBasisPoints = 0, long Version = 0);
@@ -31,5 +36,5 @@ public sealed record ChangePasswordRequest(string CurrentPassword, string NewPas
 public sealed record AuditView(long Sequence, Guid? ActorId, string Action, Guid? SubjectId, DateTimeOffset AtUtc);
 public sealed record CloudAuthorizationRequest(Guid TenantId, Guid StoreId, Guid DeviceId);
 public sealed record StoreAccess(Guid TenantId, Guid StoreId, string Role);
-public sealed record CloudGrant(Guid TenantId, Guid StoreId, string FirebaseUid, UserView User,
+public sealed record CloudGrant(Guid TenantId, Guid StoreId, string PrincipalId, UserView User,
     long MembershipVersion, DateTimeOffset ValidatedAtUtc, DateTimeOffset OfflineUntilUtc);

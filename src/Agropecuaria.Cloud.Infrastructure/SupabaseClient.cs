@@ -32,7 +32,7 @@ public sealed class SupabaseClient(HttpClient http, Uri project, string secretKe
         if (upsert != null) request.Headers.Add("x-upsert", upsert);
         if (userToken != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
         try { return await http.SendAsync(request, ct); }
-        catch (HttpRequestException) { throw new CloudUnavailable("El proveedor de nube no respondió."); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new CloudUnavailable("El proveedor de nube no respondió."); }
+        catch (HttpRequestException) { throw new CloudUnavailable("El proveedor de nube no respondió.", code: CloudUnavailable.Identity); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new CloudUnavailable("El proveedor de nube no respondió.", code: CloudUnavailable.Identity); }
     }
 }

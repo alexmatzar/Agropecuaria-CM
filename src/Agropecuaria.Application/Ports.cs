@@ -39,56 +39,88 @@ public interface ISyncTransport
     Task<DeliveryOutcome> SendAsync(SyncEnvelope envelope, CancellationToken cancellationToken);
 }
 
+public sealed record SyncRun(bool Healthy, TimeSpan? RetryAfter = null);
+
 // A cycle is serialized even if manually triggered while the background worker is running.
 public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IReplicationStore? replica = null)
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private string state = "Starting";
     private string? errorCode;
+    private long? members;
+    // A role change or a revocation is noticed by the ordinary pull, so the operator session needs no polling of its own.
+    public SyncSignal MembersChanged { get; } = new();
 
     public SyncStatus Status => new(Volatile.Read(ref state), outbox.PendingCount(),
         outbox.LastSuccessUtc(), Volatile.Read(ref errorCode));
 
-    public async Task RunOnceAsync(CancellationToken cancellationToken = default)
+    public async Task<SyncRun> RunOnceAsync(CancellationToken cancellationToken = default)
     {
         await gate.WaitAsync(cancellationToken);
         try
         {
-            if (!transport.IsConfigured) { Set(replica?.EnrollmentPending() == true ? "AttentionRequired" : "NotConfigured", replica?.EnrollmentPending() == true ? "EnrollmentPending" : null); return; }
+            if (!transport.IsConfigured) { Set(replica?.EnrollmentPending() == true ? "AttentionRequired" : "NotConfigured", replica?.EnrollmentPending() == true ? "enrollment_pending" : null); return new(true); }
             Set("Syncing", null);
             var reachable = await transport.ProbeAsync(cancellationToken);
-            if (reachable != DeliveryOutcome.Accepted)
+            if (reachable != DeliveryOutcome.Accepted) return Stop(reachable);
+            // Finishing a recovery comparison queues events, so look at the outbox again after pulling.
+            do
             {
-                if (reachable == DeliveryOutcome.Unauthorized && transport is IChangeTransport) replica?.SuspendWrites();
-                Set(reachable == DeliveryOutcome.Unavailable ? "Offline" : "AttentionRequired", reachable.ToString());
-                return;
+                var outcome = await DrainAsync(cancellationToken);
+                if (outcome != DeliveryOutcome.Accepted) return Stop(outcome);
+                if (transport is IChangeTransport changes && replica != null) await CatchUpAsync(changes, replica, cancellationToken);
             }
-            // Preserve per-device ordering; stop at the first failed event.
-            foreach (var envelope in outbox.ReadPending(100))
+            while (outbox.ReadPending(1).Count > 0);
+            Set(outbox.PendingCount() == 0 ? "UpToDate" : replica?.IsReady() == false ? "Restoring" : "Pending", null);
+            return new(true);
+        }
+        catch (CloudUnavailable ex) { Set("Offline", ex.Code); return new(false, ex.RetryAfter); }
+        catch (CloudIdentityRejected) { return Stop(DeliveryOutcome.Unauthorized); }
+        catch (ReplicationRejected) { return Stop(DeliveryOutcome.Rejected); }
+        catch (Exception ex) when (ex is Agropecuaria.Domain.RuleViolation or Agropecuaria.Domain.OperationConflict or System.Text.Json.JsonException or OverflowException)
+        { Set("AttentionRequired", "integrity_error"); return new(false); } // Received data contradicts the local ledger.
+        finally { gate.Release(); }
+    }
+
+    // Preserve per-device ordering; stop at the first failed event.
+    private async Task<DeliveryOutcome> DrainAsync(CancellationToken ct)
+    {
+        while (outbox.ReadPending(100) is { Count: > 0 } batch)
+        {
+            foreach (var envelope in batch)
             {
-                var outcome = await transport.SendAsync(envelope, cancellationToken);
-                if (outcome != DeliveryOutcome.Accepted)
-                {
-                    if (outcome == DeliveryOutcome.Unauthorized && transport is IChangeTransport) replica?.SuspendWrites();
-                    Set(outcome == DeliveryOutcome.Unavailable ? "Offline" : "AttentionRequired", outcome.ToString());
-                    return;
-                }
+                var outcome = await transport.SendAsync(envelope, ct);
+                if (outcome != DeliveryOutcome.Accepted) return outcome;
                 outbox.Acknowledge(envelope.EventId, DateTimeOffset.UtcNow);
             }
-            var caughtUp = true;
-            if (transport is IChangeTransport changes && replica != null)
-            {
-                var page = await changes.PullAsync(replica.CloudCursor(), cancellationToken);
-                replica.ApplyPage(page);
-                caughtUp = page.ThroughCursor == page.HeadCursor;
-            }
-            Set(outbox.PendingCount() == 0 && caughtUp ? "UpToDate" : replica?.IsReady() == false ? "Restoring" : "Pending", null);
         }
-        catch (CloudUnavailable) { Set("Offline", "Unavailable"); }
-        catch (CloudIdentityRejected) { replica?.SuspendWrites(); Set("AttentionRequired", "Unauthorized"); }
-        catch (Exception ex) when (ex is ReplicationRejected or Agropecuaria.Domain.RuleViolation or Agropecuaria.Domain.OperationConflict or System.Text.Json.JsonException or OverflowException)
-        { Set("AttentionRequired", "Rejected"); }
-        finally { gate.Release(); }
+        return DeliveryOutcome.Accepted;
+    }
+
+    private async Task CatchUpAsync(IChangeTransport changes, IReplicationStore store, CancellationToken ct)
+    {
+        var cursor = store.CloudCursor();
+        while (true)
+        {
+            var page = await changes.PullAsync(cursor, ct);
+            store.ApplyPage(page);
+            if (page.MembersVersion != members) { members = page.MembersVersion; MembersChanged.Raise(); }
+            if (page.ThroughCursor == page.HeadCursor) return;
+            var next = store.CloudCursor();
+            if (next <= cursor) throw new ReplicationRejected(); // Never spin on a server that does not advance.
+            cursor = next;
+            if (!store.IsReady()) Set("Restoring", null);
+        }
+    }
+
+    private SyncRun Stop(DeliveryOutcome outcome)
+    {
+        if (outcome == DeliveryOutcome.Unauthorized && transport is IChangeTransport) replica?.SuspendWrites();
+        Set(outcome == DeliveryOutcome.Unavailable ? "Offline" : "AttentionRequired", outcome switch
+        {
+            DeliveryOutcome.Unauthorized => "device_revoked", DeliveryOutcome.Unavailable => CloudUnavailable.Authority, _ => "sync_rejected"
+        });
+        return new(false);
     }
 
     private void Set(string next, string? error)

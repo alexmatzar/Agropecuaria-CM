@@ -3,88 +3,185 @@ using Agropecuaria.Domain;
 
 namespace Agropecuaria.Application;
 
-public sealed class CloudOperatorService(IFirebaseSignIn firebase, ICloudAuthority authority,
-    ICloudSessionCache cache, IOperatorAccounts legacyStore, InstallationIdentity installation)
+public sealed class CloudOperatorService(IIdentityProvider provider, ICloudAuthority authority,
+    ICloudSessionCache cache, IOperatorAccounts localSessions, InstallationIdentity installation, TimeProvider? time = null)
 {
+    private static readonly TimeSpan RenewBefore = TimeSpan.FromMinutes(5);
+    // One caller at a time: two parallel renewals would spend the same rotating token.
     private readonly SemaphoreSlim gate = new(1, 1);
+    // Access tokens live only in memory. SQLite keeps the current refresh token, encrypted.
+    private (string Session, IdentityTokens Tokens)? held;
     private CloudAuthorizationRequest Request => new(installation.TenantId, installation.StoreId, installation.DeviceId);
+
     public OperatorIdentity? Authenticate(string token) => cache.AuthenticateCloudSession(token);
-    public void Logout(string token) => legacyStore.Logout(token);
+    public bool HasExpired(string token) => cache.HasExpired(token);
+
     public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
         {
-            var credentials = await firebase.SignInAsync(request.Username, request.Password, ct);
-            var grant = await authority.AuthorizeAsync(credentials.IdToken, Request, ct);
-            if (credentials.Uid != grant.FirebaseUid) throw new CloudIdentityRejected();
-            return cache.BeginCloudSession(grant, credentials.RefreshToken);
+            var tokens = await provider.SignInAsync(request.Username, request.Password, ct);
+            LoginResult login;
+            try
+            {
+                if (request.MfaCode != null) tokens = await provider.VerifyMfaAsync(tokens.AccessToken, request.MfaCode, ct);
+                login = cache.BeginCloudSession(await authority.AuthorizeAsync(tokens.AccessToken, Request, ct), tokens.RefreshToken);
+            }
+            catch (Exception ex)
+            {
+                EndRemotely(tokens);
+                if (ex is AccessDenied) throw new CloudIdentityRejected();
+                if (ex is StepUpRequired { Code: StepUpRequired.Mfa } && !tokens.HasMfa) throw new StepUpRequired(StepUpRequired.Enroll);
+                throw;
+            }
+            EndRemotely(held?.Tokens);
+            held = (cache.GetCloudSession(login.AccessToken)!.TokenHash, tokens);
+            return login;
         }
         finally { gate.Release(); }
     }
-    public async Task RevalidateAsync(CancellationToken ct)
+
+    // Works offline: the local session ends now and the provider is told when it can be reached.
+    public async Task LogoutAsync(string token, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var current = held?.Session == cache.GetCloudSession(token)?.TokenHash ? held : null;
+            localSessions.Logout(token);
+            if (current == null) return;
+            held = null; EndRemotely(current.Value.Tokens);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<MfaEnrollment> EnrollMfaAsync(LoginRequest request, CancellationToken ct)
+    {
+        var tokens = await provider.SignInAsync(request.Username, request.Password, ct);
+        try { return tokens.HasMfa ? throw new StepUpRequired(StepUpRequired.Mfa) : await provider.EnrollMfaAsync(tokens.AccessToken, ct); }
+        finally { EndRemotely(tokens); }
+    }
+    public Task RequestRecoveryAsync(string email, CancellationToken ct) => provider.RequestRecoveryAsync(email, ct);
+    public Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct) => provider.RecoverAsync(request, ct);
+
+    public async Task<SyncRun> RevalidateAsync(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
         {
             foreach (var session in cache.ActiveCloudSessions())
             {
-                try { await FreshCredentials(session, ct); }
-                catch (CloudUnavailable) { /* Keep only the already granted offline lease. Never extend it. */ }
-                catch (CloudIdentityRejected) { cache.RevokeCloudSession(session); }
+                try { await ValidateAsync(session, ct); }
+                catch (CloudUnavailable ex) { return new(false, ex.RetryAfter); } // Keep only the lease already granted. Never extend it.
+                catch (Exception ex) when (ex is CloudIdentityRejected or StepUpRequired) { }
             }
+            return new(true);
         }
         finally { gate.Release(); }
     }
-    public Task<IReadOnlyList<UserView>> ListUsersAsync(string token, CancellationToken ct) => WithSession(token,
-        credentials => authority.ListUsersAsync(credentials.IdToken, installation.TenantId, installation.StoreId, ct), ct);
-    public Task<RegisteredDevice> RegisterDeviceAsync(string token, RegisterDeviceRequest request, CancellationToken ct) => WithSession(token,
-        credentials => authority is IDeviceAuthority devices
-            ? devices.RegisterDeviceAsync(credentials.IdToken, installation.TenantId, installation.StoreId, request, ct)
-            : throw new CloudUnavailable("La autoridad no admite registro de dispositivos."), ct);
-    public Task<IReadOnlyList<CloudAuditView>> AuditAsync(string token, CancellationToken ct) => WithSession(token,
-        credentials => authority is ICloudAuditAuthority audit
-            ? audit.AuditAsync(credentials.IdToken, installation.TenantId, installation.StoreId, ct)
-            : throw new CloudUnavailable("La auditoría central no está disponible."), ct);
-    public Task<object> RevalidateSessionAsync(string token, CancellationToken ct) =>
-        WithSession<object>(token, _ => Task.FromResult<object>(new { Validated = true }), ct);
-    public Task<UserView> CreateUserAsync(string token, CreateUserRequest request, CancellationToken ct) => WithSession(token,
-        credentials => authority.CreateUserAsync(credentials.IdToken, installation.TenantId, installation.StoreId, request, ct), ct);
-    public Task<UserView> UpdateUserAsync(string token, Guid id, UpdateUserRequest request, CancellationToken ct) => WithSession(token, async credentials =>
+    public Task RevalidateSessionAsync(string token, CancellationToken ct) => WithSession(token, async session => { await ValidateAsync(session, ct); return true; }, ct);
+
+    public Task ConfirmMfaAsync(string token, string code, CancellationToken ct) => WithSession(token, session => WithToken(session, async access =>
     {
-        var result = await authority.UpdateUserAsync(credentials.IdToken, installation.TenantId, installation.StoreId, id, request, ct);
+        Keep(session, await provider.VerifyMfaAsync(access, code, ct)); return true;
+    }, ct), ct);
+    public Task<IReadOnlyList<UserView>> ListUsersAsync(string token, CancellationToken ct) => Administer(token,
+        access => authority.ListUsersAsync(access, installation.TenantId, installation.StoreId, ct), ct);
+    public Task<RegisteredDevice> RegisterDeviceAsync(string token, RegisterDeviceRequest request, CancellationToken ct) => Administer(token,
+        access => authority is IDeviceAuthority devices
+            ? devices.RegisterDeviceAsync(access, installation.TenantId, installation.StoreId, request, ct)
+            : throw new CloudUnavailable("La autoridad no admite registro de dispositivos."), ct);
+    public Task<IReadOnlyList<CloudAuditView>> AuditAsync(string token, CancellationToken ct) => Administer(token,
+        access => authority is ICloudAuditAuthority audit
+            ? audit.AuditAsync(access, installation.TenantId, installation.StoreId, ct)
+            : throw new CloudUnavailable("La auditoría central no está disponible."), ct);
+    public Task<UserView> CreateUserAsync(string token, CreateUserRequest request, CancellationToken ct) => Administer(token,
+        access => authority.CreateUserAsync(access, installation.TenantId, installation.StoreId, request, ct), ct);
+    public Task<UserView> UpdateUserAsync(string token, Guid id, UpdateUserRequest request, CancellationToken ct) => Administer(token, async access =>
+    {
+        var result = await authority.UpdateUserAsync(access, installation.TenantId, installation.StoreId, id, request, ct);
         cache.RevokeCloudUser(id); return result;
     }, ct);
-    public Task<object> ResetPasswordAsync(string token, Guid id, string password, CancellationToken ct) => WithSession<object>(token, async credentials =>
+    public Task ResetPasswordAsync(string token, Guid id, string password, CancellationToken ct) => Administer(token, async access =>
     {
-        await authority.ResetPasswordAsync(credentials.IdToken, installation.TenantId, installation.StoreId, id, password, ct);
-        cache.RevokeCloudUser(id); return new { Updated = true };
+        await authority.ResetPasswordAsync(access, installation.TenantId, installation.StoreId, id, password, ct);
+        cache.RevokeCloudUser(id); return true;
     }, ct);
-    public Task<object> ChangePasswordAsync(string token, ChangePasswordRequest request, CancellationToken ct) => WithSession<object>(token, async credentials =>
+    public Task ResetMfaAsync(string token, Guid id, CancellationToken ct) => Administer(token, async access =>
     {
-        var actor = cache.AuthenticateCloudSession(token) ?? throw new CloudIdentityRejected();
-        var reauthenticated = await firebase.SignInAsync(actor.Username, request.CurrentPassword, ct);
-        if (reauthenticated.Uid != credentials.Uid) throw new CloudIdentityRejected();
-        await authority.ChangePasswordAsync(reauthenticated.IdToken, installation.TenantId, installation.StoreId, request.NewPassword, ct);
-        cache.RevokeCloudUser(actor.Id); return new { Updated = true };
+        await authority.ResetMfaAsync(access, installation.TenantId, installation.StoreId, id, ct);
+        cache.RevokeCloudUser(id); return true;
     }, ct);
-    private async Task<FirebaseCredentials> FreshCredentials(CachedCloudSession session, CancellationToken ct)
+    public Task ChangePasswordAsync(string token, ChangePasswordRequest request, CancellationToken ct) => Administer(token, async access =>
     {
-        var credentials = await firebase.RefreshAsync(session.RefreshToken, ct);
-        var grant = await authority.AuthorizeAsync(credentials.IdToken, Request, ct);
-        if (credentials.Uid != session.Uid || grant.FirebaseUid != session.Uid) throw new CloudIdentityRejected();
-        cache.RenewCloudSession(session, grant, credentials.RefreshToken);
-        return credentials;
-    }
-    private async Task<T> WithSession<T>(string token, Func<FirebaseCredentials, Task<T>> action, CancellationToken ct)
+        var actor = cache.AuthenticateCloudSession(token) ?? throw new CloudIdentityRejected(CloudIdentityRejected.Expired);
+        await authority.ChangePasswordAsync(access, installation.TenantId, installation.StoreId, request, ct);
+        EndRemotely(held?.Tokens); held = null;
+        cache.RevokeCloudUser(actor.Id); return true;
+    }, ct);
+
+    private async Task<T> WithSession<T>(string token, Func<CachedCloudSession, Task<T>> action, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
+        try { return await action(cache.GetCloudSession(token) ?? throw new CloudIdentityRejected(CloudIdentityRejected.Expired)); }
+        finally { gate.Release(); }
+    }
+    private Task<T> Administer<T>(string token, Func<string, Task<T>> action, CancellationToken ct) => WithSession(token, async session =>
+    {
+        try { return await WithToken(session, action, ct); }
+        catch (AccessDenied)
+        {
+            await ValidateAsync(session, ct); // The cached role is out of date: adopt the current one, or end the session.
+            throw;
+        }
+    }, ct);
+
+    private async Task ValidateAsync(CachedCloudSession session, CancellationToken ct)
+    {
+        try { cache.RenewCloudSession(session, await WithToken(session, access => authority.AuthorizeAsync(access, Request, ct), ct)); }
+        catch (Exception ex) when (ex is AccessDenied or CloudIdentityRejected or StepUpRequired)
+        {
+            // The authority answered: no active membership, or a role that this session cannot prove.
+            Revoke(session);
+            if (ex is AccessDenied) throw new CloudIdentityRejected();
+            throw;
+        }
+    }
+    private async Task<T> WithToken<T>(CachedCloudSession session, Func<string, Task<T>> action, CancellationToken ct)
+    {
         try
         {
-            var session = cache.GetCloudSession(token) ?? throw new CloudIdentityRejected();
-            try { return await action(await FreshCredentials(session, ct)); }
-            catch (CloudIdentityRejected) { cache.RevokeCloudSession(session); throw; }
+            var usable = held is { } current && current.Session == session.TokenHash && current.Tokens.ExpiresAtUtc - (time ?? TimeProvider.System).GetUtcNow() > RenewBefore;
+            if (usable)
+            {
+                try { return await action(held!.Value.Tokens.AccessToken); }
+                catch (CloudIdentityRejected) { } // Only the provider can tell an old token from a closed session.
+            }
+            Keep(session, await provider.RefreshAsync(held?.Session == session.TokenHash ? held.Value.Tokens.RefreshToken : session.RefreshToken, ct));
+            return await action(held!.Value.Tokens.AccessToken);
         }
-        finally { gate.Release(); }
+        catch (CloudIdentityRejected) { Revoke(session); throw; }
+    }
+    // The provider already spent the previous token, so the new one is stored before any other step can fail.
+    private void Keep(CachedCloudSession session, IdentityTokens tokens)
+    {
+        cache.SaveRefreshToken(session, tokens.RefreshToken);
+        held = (session.TokenHash, tokens);
+    }
+    private void Revoke(CachedCloudSession session)
+    {
+        if (held?.Session == session.TokenHash) held = null;
+        cache.RevokeCloudSession(session);
+    }
+    // Best effort. The refresh token is already deleted here, so an unreachable provider leaves nothing usable on this terminal.
+    private void EndRemotely(IdentityTokens? tokens)
+    {
+        if (tokens == null) return;
+        _ = Task.Run(async () =>
+        {
+            try { await provider.SignOutAsync(tokens.AccessToken, CancellationToken.None); }
+            catch (Exception ex) when (ex is CloudUnavailable or CloudIdentityRejected) { }
+        });
     }
 }

@@ -24,4 +24,7 @@ public sealed class DeviceAuthenticationHandler(IOptionsMonitor<AuthenticationSc
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(
             new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.DeviceId.ToString())], Scheme.Name)), Scheme.Name)));
     }
+    // The terminal stops selling only on this mark, never on a 401 of an intermediary.
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    { Response.StatusCode = StatusCodes.Status401Unauthorized; Response.Headers.WWWAuthenticate = "Device"; return Task.CompletedTask; }
 }
