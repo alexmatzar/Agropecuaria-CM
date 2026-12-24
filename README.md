@@ -35,7 +35,7 @@ Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La 
 
 ## Preparar y verificar en Mac
 
-Requisitos: SDK .NET 10, Node 24 o posterior y, para la nube local, Docker Desktop. Nada de esto usa cuentas ni proyectos remotos.
+Requisitos: [SDK .NET 10 con el parche de `global.json`](docs/security.md#versión-de-net), Node 24 o posterior y, para la nube local, Docker Desktop. Nada de esto usa cuentas ni proyectos remotos.
 
 ```bash
 cd /Users/alex/Desktop/Agropecuaria-CM

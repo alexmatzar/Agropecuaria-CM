@@ -2,6 +2,8 @@
 # Supabase local en Docker, enlazado solo a 127.0.0.1. "dev" conserva datos; "test" es desechable.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# SDK corregido propio del proyecto, si existe (docs/security.md).
+[[ ! -x .cache/dotnet/dotnet ]] || export PATH="$PWD/.cache/dotnet:$PATH"
 umask 077
 kind=dev
 if [[ "${1:-}" == --test ]]; then kind=test; shift; fi

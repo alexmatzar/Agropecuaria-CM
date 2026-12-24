@@ -15,7 +15,7 @@ Los puertos se cambian antes del primer `init` con `AGRO_SUPABASE_PORT_BASE` o `
 
 ## Preparar desde cero
 
-Requisitos: Docker Desktop, .NET SDK 10, Node 24 o posterior. Probado en macOS ARM64. La primera descarga ocupa alrededor de 3 GB de imágenes.
+Requisitos: Docker Desktop, SDK de .NET según `global.json`, Node 24 o posterior. Probado en macOS ARM64. La primera descarga ocupa alrededor de 3 GB de imágenes.
 
 ```bash
 bash scripts/supabase-local.sh start

@@ -92,6 +92,7 @@ Write-Output 'Rollback MSI tras fallo de salud con venta offline y tres eventos 
 & $update -Package $next
 Wait-BackendHealth 'LocalReady' '0.2.8'
 if ((Get-Service $name).StartType -ne 'Automatic' -or (Check-Data) -ne $expected) { throw 'Datos o arranque incorrectos tras upgrade.' }
+Confirm-EmbeddedRuntime $bin
 Expect-Rejection { & $update -Package $prior } 'version superior'
 if ((Check-Data) -ne $expected) { throw 'Se alteraron datos tras rechazar downgrade.' }
 Write-Output 'Actualizacion firmada 0.2.7 a 0.2.8 y rechazo de downgrade OK'

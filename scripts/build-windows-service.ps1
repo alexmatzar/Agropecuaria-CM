@@ -5,10 +5,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$sdkVersion = dotnet --version
-if ($LASTEXITCODE -ne 0 -or [version]$sdkVersion -lt [version]'10.0.405') {
-    throw 'Se requiere el SDK 10.0.405 o posterior para incluir ASP.NET Core 10.0.16 o posterior.'
-}
+. (Join-Path $PSScriptRoot 'windows-runtime.ps1')
 $out=Join-Path $PWD '.artifacts/service'
 if ($PreviousFixture) { $out=Join-Path $PWD '.artifacts/previous-fixture' }
 if (Test-Path $out) { throw 'Use una carpeta de build limpia.' }
@@ -18,6 +15,7 @@ dotnet publish src/Agropecuaria.LocalApi -c Release -r win-x64 --self-contained 
 if ($LASTEXITCODE -ne 0) { throw 'Publish fallo.' }
 dotnet publish tools/Agropecuaria.Security.Cli -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false "-p:VersionPrefix=$PackageVersion" "-p:AssemblyVersion=$PackageVersion.0" -o "$out/payload/security"
 if ($LASTEXITCODE -ne 0) { throw 'Publish Security.Cli fallo.' }
+Confirm-EmbeddedRuntime "$out/payload"
 Copy-Item installer/windows/*.ps1 "$out/payload"
 if ($SigningThumbprint) {
     . (Join-Path $PSScriptRoot 'windows-signing.ps1')

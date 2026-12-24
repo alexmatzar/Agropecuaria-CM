@@ -4,13 +4,13 @@ Esta etapa prepara solo el backend. La integración con [Supabase](cloud-supabas
 
 ## Construir y validar
 
-Con el SDK .NET 10.0.405 o un parche posterior, en PowerShell 7 sobre Windows, desde la raíz del repositorio:
+Con el SDK que fija `global.json`, en PowerShell 7 sobre Windows, desde la raíz del repositorio:
 
 ```powershell
 ./scripts/build-windows-service.ps1
 ```
 
-Genera `.artifacts/service/Agropecuaria-CM-Backend-Staging-x64.msi` y su SHA256. Instala WiX CLI 4.0.6 en `.cache/wix4`, nunca globalmente. El MSI de Staging usa ProductVersion 0.2.8 (tres componentes comparables por Windows Installer); la versión comercial futura 2.x puede actualizarlo. El MSI tiene identidad de actualización estable, rechaza downgrade y detiene el servicio al quitar/reemplazar binarios. No incluye WPF ni secretos. El artefacto `windows-service-msi` de GitHub Actions contiene este resultado.
+Genera `.artifacts/service/Agropecuaria-CM-Backend-Staging-x64.msi` y su SHA256. Instala WiX CLI 4.0.6 en `.cache/wix4`, nunca globalmente. El MSI de Staging usa ProductVersion 0.2.8 (tres componentes comparables por Windows Installer); la versión comercial futura 2.x puede actualizarlo. El MSI tiene identidad de actualización estable, rechaza downgrade y detiene el servicio al quitar/reemplazar binarios. No incluye WPF ni secretos. GitHub Actions construye el mismo MSI, registra su SHA-256 en el resumen de la ejecución y lo ofrece como `windows-service-msi` solo si la variable `UPLOAD_ARTIFACTS` del repositorio vale `true`.
 
 Solo en un runner/VM Windows desechable y con PowerShell elevado:
 

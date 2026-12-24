@@ -2,6 +2,7 @@
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 . (Join-Path $PSScriptRoot 'windows-signing.ps1')
+. (Join-Path $PSScriptRoot 'windows-runtime.ps1')
 $root=Join-Path $env:ProgramData 'AgropecuariaCM'
 if ((Test-Path $root) -or (Get-Service Agropecuaria.LocalApi -ErrorAction SilentlyContinue)) { throw 'Prueba solo en runner Windows desechable vacio.' }
 $recovery=Join-Path $env:RUNNER_TEMP ('agro-recovery-'+[Guid]::NewGuid()+'.key')
@@ -23,6 +24,10 @@ try {
     & (Join-Path $env:ProgramFiles 'Agropecuaria CM Backend/Provision-Service.ps1') -TenantId ([Guid]::NewGuid()) -StoreId ([Guid]::NewGuid()) -RecoveryPath $recovery
     $service=Get-CimInstance Win32_Service -Filter "Name='Agropecuaria.LocalApi'"
     if ($service.StartName -ne 'NT SERVICE\Agropecuaria.LocalApi' -or $service.State -ne 'Running') { throw 'Identidad de servicio incorrecta.' }
+    $installFolder=Join-Path $env:ProgramFiles 'Agropecuaria CM Backend'
+    Confirm-EmbeddedRuntime $installFolder
+    $clr=(Get-Process -Id $service.ProcessId).Modules | Where-Object ModuleName -eq 'coreclr.dll'
+    if($clr.FileName -ne (Join-Path $installFolder 'coreclr.dll')) { throw 'El servicio no ejecuta su runtime integrado.' }
     $health=Invoke-RestMethod 'https://127.0.0.1:5187/health'
     if($health.IdentityConfigured -or $health.Environment -ne 'Staging') { throw 'No debe configurar Supabase ni habilitar Production.' }
     try { Invoke-RestMethod 'https://127.0.0.1:5187/api/products'; throw 'API sin autorizacion' } catch { if([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
