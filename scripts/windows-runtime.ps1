@@ -1,5 +1,13 @@
 # Forced: with a previous obj folder, NuGet skips the lock file check without saying so.
 $LockedRestore = '-p:RestoreLockedMode=true', '-p:RestoreForce=true'
+# Names one build. The same version can be built many times with different bytes.
+function Get-BuildId {
+    $commit = git rev-parse --short=12 HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Se requiere el repositorio Git para identificar la compilacion.' }
+    if ($env:GITHUB_RUN_ID) { return "ci$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT-$commit" }
+    $changed = if (git status --porcelain) { '-modificado' }
+    "local$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))-$commit$changed"
+}
 # Self-contained packages carry their own runtime: updating the machine never patches them.
 function Confirm-EmbeddedRuntime([string]$Folder) {
     $expected = dotnet msbuild (Join-Path $PSScriptRoot '../src/Agropecuaria.LocalApi') -getProperty:BundledNETCoreAppPackageVersion

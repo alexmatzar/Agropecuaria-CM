@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 . (Join-Path $PSScriptRoot 'windows-runtime.ps1')
+$build=Get-BuildId
 $out=Join-Path $PWD '.artifacts/service'
 if ($PreviousFixture) { $out=Join-Path $PWD '.artifacts/previous-fixture' }
 if (Test-Path $out) { throw 'Use una carpeta de build limpia.' }
@@ -47,13 +48,14 @@ foreach($file in Get-ChildItem "$out/payload" -Recurse -File | Sort-Object FullN
 }
 @"
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Package Name="Agropecuaria CM Backend Staging" Manufacturer="Agropecuaria CM" Version="$PackageVersion" UpgradeCode="0C169CFB-ECF9-4FC9-9683-719E2FF0B8F6" Scope="perMachine">
-<MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/>
+<MajorUpgrade DowngradeErrorMessage="Ya hay una version posterior instalada." Schedule="afterInstallInitialize"/><MediaTemplate EmbedCab="yes"/><Property Id="ARPCOMMENTS" Value="Build $build"/>
 <Launch Condition="Installed OR NOT WIX_UPGRADE_DETECTED OR AGRO_CONTROLLED_UPGRADE = 1" Message="Use Update-Backend.ps1 para actualizar una instalacion existente."/>
 <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Agropecuaria CM Backend"/></StandardDirectory>
 $($components -join "`n")<Feature Id="Main" Title="Backend" Level="1">$($refs -join '')</Feature>
 </Package></Wix>
 "@ | Set-Content -Encoding UTF8 "$out/Service.wxs"
-& "$tools/wix.exe" build "$out/Service.wxs" -arch x64 -o "$out/Agropecuaria-CM-Backend-Staging-x64.msi"
+$msi="$out/Agropecuaria-CM-Backend-Staging-$PackageVersion-$build-x64.msi"
+& "$tools/wix.exe" build "$out/Service.wxs" -arch x64 -o $msi
 if ($LASTEXITCODE -ne 0) { throw 'Build MSI fallo.' }
-if ($SigningThumbprint) { Set-PackageSignature "$out/Agropecuaria-CM-Backend-Staging-x64.msi" $SigningThumbprint }
-(Get-FileHash "$out/Agropecuaria-CM-Backend-Staging-x64.msi").Hash | Set-Content "$out/Agropecuaria-CM-Backend-Staging-x64.msi.sha256"
+if ($SigningThumbprint) { Set-PackageSignature $msi $SigningThumbprint }
+(Get-FileHash $msi).Hash | Set-Content "$msi.sha256"

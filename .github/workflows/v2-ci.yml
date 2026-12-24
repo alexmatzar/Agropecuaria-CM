@@ -98,8 +98,8 @@ jobs:
           $process = Start-Process -FilePath (Join-Path $root "ui/Agropecuaria.Desktop.Wpf.exe") -ArgumentList @("--render-preview", $image) -PassThru
           if (-not $process.WaitForExit(30000)) { $process.Kill(); throw "WPF no termino el render en 30 segundos." }
           if ($process.ExitCode -ne 0 -or -not (Test-Path $image) -or (Get-Item $image).Length -lt 10000) { throw "No se pudo verificar el render WPF." }
-          $version = (Get-Content VERSION -Raw).Trim()
-          $zip = Join-Path $PWD ".artifacts/Agropecuaria-CM-$version-windows-x64-preview.zip"
+          $package = Get-Content (Join-Path $root "manifest.json") -Raw | ConvertFrom-Json
+          $zip = Join-Path $PWD ".artifacts/Agropecuaria-CM-$($package.Version)-$($package.Build)-windows-x64-preview.zip"
           Compress-Archive -Path "$root/*" -DestinationPath $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash | Set-Content "$zip.sha256"
           Copy-Item $image ".artifacts/vista-previa-wpf.png"
