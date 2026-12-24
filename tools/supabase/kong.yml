@@ -1,0 +1,38 @@
+# Plantilla: init.mjs reemplaza @...@. Reproduce la puerta de Supabase: "apikey" identifica al componente
+# y "Authorization" queda reservado para el JWT de una persona.
+_format_version: "2.1"
+consumers:
+  - username: publishable
+    keyauth_credentials: [{ key: "@PUBLISHABLE_KEY@" }]
+  - username: secret
+    keyauth_credentials: [{ key: "@SECRET_KEY@" }]
+services:
+  - name: auth-public
+    url: http://auth:9999/.well-known/
+    routes: [{ name: auth-public, paths: [/auth/v1/.well-known/] }]
+  - name: auth
+    url: http://auth:9999/
+    routes: [{ name: auth, paths: [/auth/v1/] }]
+    plugins: &keyed
+      - { name: key-auth, config: { key_names: [apikey], hide_credentials: false } }
+      - name: request-transformer
+        config:
+          add:
+            headers:
+              - "Authorization: $((headers.apikey == '@SECRET_KEY@' and 'Bearer @SERVICE_JWT@') or 'Bearer @ANON_JWT@')"
+  - name: storage
+    url: http://storage:5000/
+    routes: [{ name: storage, paths: [/storage/v1/] }]
+    plugins: *keyed
+routes:
+  - name: recovery-template
+    paths: [/internal/recovery.html]
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 200
+          content_type: text/html; charset=utf-8
+          body: |
+            <p>Código de Agropecuaria CM para restablecer la contraseña:</p>
+            <p><strong>{{ .Token }}</strong></p>
+            <p>Vence en 15 minutos. Si nadie lo solicitó en la tienda, ignore este mensaje.</p>

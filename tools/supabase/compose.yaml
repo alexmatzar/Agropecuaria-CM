@@ -1,0 +1,143 @@
+# Supabase local mínimo para Agropecuaria CM: PostgreSQL, Auth, Storage, puerta HTTP y correo de prueba.
+# Se usan las imágenes que fija la CLI oficial 3.8.0. La CLI en Docker publica siempre en 0.0.0.0
+# (docs/supabase-local.md), por eso los puertos se enlazan aquí a 127.0.0.1 de forma explícita.
+# Lo ejecuta scripts/supabase-local.sh; los valores ${...} son aleatorios y viven en .data/supabase/<entorno>/.
+x-common: &common
+  restart: "no"
+  security_opt: ["no-new-privileges:true"]
+  labels:
+    com.agropecuaria.workspace: ${WORKSPACE}
+
+services:
+  db:
+    <<: *common
+    image: public.ecr.aws/supabase/postgres:17.12.0.012@sha256:407e2a430da86b95e9bd135dc2fab113265a6074d9c64b20e4f098829c98f626
+    ports: ["127.0.0.1:${DB_PORT}:5432"]
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_EXP: 3600
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+      - ./service-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-service-roles.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, localhost]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  auth:
+    <<: *common
+    image: public.ecr.aws/supabase/gotrue:v2.200.0@sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://127.0.0.1:${API_PORT}/auth/v1
+      GOTRUE_SITE_URL: http://127.0.0.1:${API_PORT}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_KEYS: ${JWT_KEYS}
+      GOTRUE_JWT_VALID_METHODS: ES256
+      GOTRUE_JWT_ISSUER: http://127.0.0.1:${API_PORT}/auth/v1
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_EXP: ${JWT_EXPIRY}
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: 10
+      GOTRUE_SECURITY_UPDATE_PASSWORD_REQUIRE_REAUTHENTICATION: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: 15
+      GOTRUE_MFA_MAX_ENROLLED_FACTORS: 3
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_MAILER_OTP_LENGTH: 8
+      GOTRUE_MAILER_OTP_EXP: 900
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Código para restablecer la contraseña
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://gateway:8000/internal/recovery.html
+      GOTRUE_SMTP_HOST: mail
+      GOTRUE_SMTP_PORT: 1025
+      GOTRUE_SMTP_ADMIN_EMAIL: no-responder@example.test
+      GOTRUE_SMTP_SENDER_NAME: Agropecuaria CM (pruebas)
+      GOTRUE_SMTP_MAX_FREQUENCY: 1s
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: ${AUTH_LIMIT}
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: ${AUTH_LIMIT}
+      GOTRUE_RATE_LIMIT_OTP: ${AUTH_LIMIT}
+      GOTRUE_RATE_LIMIT_VERIFY: ${AUTH_LIMIT}
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, "http://localhost:9999/health"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  storage:
+    <<: *common
+    image: public.ecr.aws/supabase/storage-api:v1.112.34@sha256:5a951027bf9999b78d88f27a4580bcbcfd3976e0191d9170fb210f7a80b658df
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ANON_KEY: ${ANON_JWT}
+      SERVICE_KEY: ${SERVICE_JWT}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      JWT_JWKS: ${JWKS}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      FILE_SIZE_LIMIT: 163840
+      STORAGE_BACKEND: file
+      STORAGE_FILE_BACKEND_PATH: /mnt
+      FILE_STORAGE_BACKEND_PATH: /mnt
+      TENANT_ID: stub
+      STORAGE_S3_REGION: local
+      STORAGE_S3_BUCKET: stub
+      GLOBAL_S3_BUCKET: stub
+      REGION: local
+      IMAGE_TRANSFORMATION_ENABLED: "false"
+      S3_PROTOCOL_ENABLED: "false"
+    volumes: ["storage-data:/mnt"]
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, "http://127.0.0.1:5000/status"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  gateway:
+    <<: *common
+    image: public.ecr.aws/supabase/kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
+    ports: ["127.0.0.1:${API_PORT}:8000"]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
+      KONG_PLUGINS: key-auth,request-transformer,request-termination
+      KONG_NGINX_WORKER_PROCESSES: 1
+      KONG_ADMIN_LISTEN: "off"
+      KONG_PROXY_ACCESS_LOG: "off"
+    volumes: ["${STATE}/kong.yml:/home/kong/kong.yml:ro"]
+    healthcheck:
+      test: [CMD, kong, health]
+      interval: 2s
+      timeout: 10s
+      retries: 60
+
+  mail:
+    <<: *common
+    image: public.ecr.aws/supabase/mailpit:v1.31.3@sha256:ed9b00c609e77e99c79b93f1178255ebc271868920f2c69a8d166bd5634ed10d
+    ports: ["127.0.0.1:${MAIL_PORT}:8025"]
+
+volumes:
+  db-data:
+    labels: { com.agropecuaria.workspace: "${WORKSPACE}" }
+  db-config:
+    labels: { com.agropecuaria.workspace: "${WORKSPACE}" }
+  storage-data:
+    labels: { com.agropecuaria.workspace: "${WORKSPACE}" }
