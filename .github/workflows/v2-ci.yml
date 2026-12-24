@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Runners are free for public repositories, but GitHub does not state that artifact storage is. Uploads stay off
+# until the repository variable UPLOAD_ARTIFACTS is "true"; sizes and hashes always go to the run summary.
 concurrency:
   group: v2-${{ github.ref }}
   cancel-in-progress: true
@@ -19,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          dotnet-version: 10.0.405
+          global-json-file: global.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -48,7 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          dotnet-version: 10.0.405
+          global-json-file: global.json
       - name: Build WPF and test Windows backend and DPAPI
         shell: pwsh
         run: |
@@ -65,16 +67,23 @@ jobs:
         run: |
           ./scripts/build-windows-service.ps1
           ./scripts/test-windows-service.ps1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Windows Installer errors
         if: failure()
+        shell: pwsh
+        run: Select-String -Path .artifacts/service/*.log -Pattern 'Return value 3' -Context 20,0 -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && vars.UPLOAD_ARTIFACTS == 'true'
         with:
           name: windows-service-diagnostics
           path: .artifacts/service/*.log
+          retention-days: 14
           include-hidden-files: true
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.UPLOAD_ARTIFACTS == 'true'
         with:
           name: windows-service-msi
+          retention-days: 14
           path: |
             .artifacts/service/*.msi
             .artifacts/service/*.sha256
@@ -94,7 +103,15 @@ jobs:
           Compress-Archive -Path "$root/*" -DestinationPath $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash | Set-Content "$zip.sha256"
           Copy-Item $image ".artifacts/vista-previa-wpf.png"
+      - name: Record package sizes and hashes
+        shell: pwsh
+        run: |
+          $files = Get-Item .artifacts/service/*.msi, .artifacts/*.zip, .artifacts/vista-previa-wpf.png
+          @("Commit $env:GITHUB_SHA, SDK $(dotnet --version)", '', '| Archivo | Bytes | SHA-256 |', '|---|---:|---|') +
+            ($files | ForEach-Object { "| $($_.Name) | $($_.Length) | $((Get-FileHash $_).Hash) |" }) |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.UPLOAD_ARTIFACTS == 'true'
         with:
           name: windows-x64-preview
           path: |
@@ -105,6 +122,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.UPLOAD_ARTIFACTS == 'true'
         with:
           name: windows-wpf-image
           path: .artifacts/vista-previa-wpf.png

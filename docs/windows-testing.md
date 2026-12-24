@@ -4,7 +4,9 @@ La v2 conserva backend y WPF en un repositorio. La v1 WinUI queda en main y en l
 
 ## Ver la ventana sin instalar herramientas de programación
 
-Desde la publicación preliminar de GitHub, descargar el ZIP windows-x64-preview, extraer TODA la carpeta y abrir Abrir-vista-previa.cmd.
+Pedir el ZIP windows-x64-preview a quien desarrolla, extraer TODA la carpeta y abrir Abrir-vista-previa.cmd. Se construye en Windows con `./scripts/publish-windows-preview.ps1`. GitHub Actions hace lo mismo en cada cambio, pero solo lo ofrece para descargar si la variable `UPLOAD_ARTIFACTS` del repositorio vale `true`.
+
+**No usar el ZIP de la publicación preliminar v2.0.0-alpha.1.** Lleva integrado .NET 10.0.13, con vulnerabilidades corregidas después.
 
 El paquete es autocontenido: incluye .NET para Windows x64. No requiere Visual Studio, VS Code, SDK, Docker, PostgreSQL o certificados. No instala servicios ni toca bases del cliente.
 
