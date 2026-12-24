@@ -11,7 +11,7 @@ foreach ($item in @(
     @{ Project = "src/Agropecuaria.LocalApi"; Directory = "backend" },
     @{ Project = "tools/Agropecuaria.Security.Cli"; Directory = "security" }
 )) {
-    dotnet publish $item.Project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -o (Join-Path $destination $item.Directory)
+    dotnet publish $item.Project -c Release -r win-x64 --self-contained true @LockedRestore -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -o (Join-Path $destination $item.Directory)
     if ($LASTEXITCODE -ne 0) { throw "Error publicando $($item.Project)" }
 }
 Confirm-EmbeddedRuntime $destination

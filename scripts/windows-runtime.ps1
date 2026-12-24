@@ -1,3 +1,5 @@
+# Forced: with a previous obj folder, NuGet skips the lock file check without saying so.
+$LockedRestore = '-p:RestoreLockedMode=true', '-p:RestoreForce=true'
 # Self-contained packages carry their own runtime: updating the machine never patches them.
 function Confirm-EmbeddedRuntime([string]$Folder) {
     $expected = dotnet msbuild (Join-Path $PSScriptRoot '../src/Agropecuaria.LocalApi') -getProperty:BundledNETCoreAppPackageVersion

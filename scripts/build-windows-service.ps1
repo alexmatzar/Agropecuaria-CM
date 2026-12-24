@@ -11,9 +11,9 @@ if ($PreviousFixture) { $out=Join-Path $PWD '.artifacts/previous-fixture' }
 if (Test-Path $out) { throw 'Use una carpeta de build limpia.' }
 New-Item -ItemType Directory -Path "$out/payload" -Force | Out-Null
 $env:NUGET_HTTP_CACHE_PATH=Join-Path $PWD '.cache/nuget-http'
-dotnet publish src/Agropecuaria.LocalApi -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false "-p:VersionPrefix=$PackageVersion" "-p:AssemblyVersion=$PackageVersion.0" -o "$out/payload"
+dotnet publish src/Agropecuaria.LocalApi -c Release -r win-x64 --self-contained true @LockedRestore -p:PublishTrimmed=false "-p:VersionPrefix=$PackageVersion" "-p:AssemblyVersion=$PackageVersion.0" -o "$out/payload"
 if ($LASTEXITCODE -ne 0) { throw 'Publish fallo.' }
-dotnet publish tools/Agropecuaria.Security.Cli -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false "-p:VersionPrefix=$PackageVersion" "-p:AssemblyVersion=$PackageVersion.0" -o "$out/payload/security"
+dotnet publish tools/Agropecuaria.Security.Cli -c Release -r win-x64 --self-contained true @LockedRestore -p:PublishTrimmed=false "-p:VersionPrefix=$PackageVersion" "-p:AssemblyVersion=$PackageVersion.0" -o "$out/payload/security"
 if ($LASTEXITCODE -ne 0) { throw 'Publish Security.Cli fallo.' }
 Confirm-EmbeddedRuntime "$out/payload"
 Copy-Item installer/windows/*.ps1 "$out/payload"

@@ -5,12 +5,13 @@
       "agropecuaria.client": {
         "type": "Project",
         "dependencies": {
-          "Agropecuaria.Contracts": "[1.0.0, )"
+          "Agropecuaria.Contracts": "[2.0.0-alpha.1, )"
         }
       },
       "agropecuaria.contracts": {
         "type": "Project"
       }
-    }
+    },
+    "net10.0-windows7.0/win-x64": {}
   }
 }
