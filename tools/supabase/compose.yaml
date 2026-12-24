@@ -124,6 +124,7 @@ services:
       KONG_PLUGINS: key-auth,request-transformer,request-termination
       KONG_NGINX_WORKER_PROCESSES: 1
       KONG_ADMIN_LISTEN: "off"
+      KONG_PROXY_LISTEN: 0.0.0.0:8000 reuseport backlog=16384 # Sin el 8443 que Kong abre por defecto y nadie usa.
       KONG_PROXY_ACCESS_LOG: "off"
       KONG_ANONYMOUS_REPORTS: "off"
     volumes: ["${STATE}/kong.yml:/home/kong/kong.yml:ro"]
