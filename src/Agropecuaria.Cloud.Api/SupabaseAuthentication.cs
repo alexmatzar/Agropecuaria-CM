@@ -1,0 +1,87 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
+using Agropecuaria.Application;
+using Agropecuaria.Cloud.Infrastructure;
+using Agropecuaria.Contracts;
+using Agropecuaria.Domain;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Agropecuaria.Cloud.Api;
+
+internal static class SupabaseAuthentication
+{
+    private const string Assurance = "aal", StrongAt = "mfa_at";
+
+    public static string Issuer(Uri project) => new Uri(project, "auth/v1").ToString();
+
+    // Keys come from the project's JWKS. An unknown kid triggers a refresh, so a key rotation needs no restart.
+    public static AuthenticationBuilder AddSupabase(this AuthenticationBuilder builder, Uri project, SupabaseAccounts accounts, CloudDirectory directory) =>
+        builder.AddJwtBearer(options =>
+        {
+            options.MapInboundClaims = false;
+            options.MetadataAddress = Issuer(project) + "/.well-known/openid-configuration";
+            options.RequireHttpsMetadata = !project.IsLoopback;
+            options.AutomaticRefreshInterval = TimeSpan.FromMinutes(10);
+            options.TokenValidationParameters = new()
+            {
+                ValidIssuer = Issuer(project), ValidAudience = "authenticated",
+                ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256, SecurityAlgorithms.RsaSha256],
+                RequireSignedTokens = true, RequireExpirationTime = true, ClockSkew = TimeSpan.FromSeconds(30)
+            };
+            options.Events = new()
+            {
+                OnTokenValidated = async context =>
+                {
+                    var token = context.Principal!;
+                    if (!Guid.TryParse(token.FindFirstValue("sub"), out var subject) || !Guid.TryParse(token.FindFirstValue("session_id"), out _) ||
+                        token.FindFirstValue("role") != "authenticated" || !string.Equals(token.FindFirstValue("is_anonymous"), "false", StringComparison.OrdinalIgnoreCase))
+                    { context.Fail("Token sin identidad de usuario."); return; }
+                    if (!await accounts.SessionIsActiveAsync(UserToken(context.HttpContext), context.HttpContext.RequestAborted))
+                    { context.Fail("Sesión cerrada o cuenta bloqueada."); return; }
+                    // Permissions come only from the internal principal. Provider metadata and roles are ignored.
+                    var claims = new List<Claim>
+                    {
+                        new(Assurance, token.FindFirstValue("aal") ?? "aal1"),
+                        new(StrongAt, StrongAuthentication(token).ToString(CultureInfo.InvariantCulture))
+                    };
+                    if (directory.Principal(subject.ToString()) is { } principal) claims.Add(new(ClaimTypes.NameIdentifier, principal));
+                    context.Principal = new(new ClaimsIdentity(claims, context.Scheme.Name));
+                },
+                // Missing signing keys are an outage, not a revocation: the terminal keeps its granted offline lease.
+                OnAuthenticationFailed = context => context.Exception is SecurityTokenException or ArgumentException
+                    ? Task.CompletedTask : throw (context.Exception is CloudUnavailable ? context.Exception : new CloudUnavailable("No se pudieron obtener las claves del proveedor de identidad."))
+            };
+        });
+
+    public static string UserToken(HttpContext context) => context.Request.Headers.Authorization.ToString()["Bearer ".Length..].Trim();
+
+    // Every request re-reads the membership. An administrator always needs aal2, and changes to people or devices need a recent code.
+    public static Membership Member(this CloudDirectory directory, HttpContext context, Guid tenant, Guid store, bool admin = false, bool sensitive = false)
+    {
+        var principal = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new AccessDenied();
+        if (directory.Get(tenant, store, principal) is not { Active: true } member || admin && (member.Role != "Admin" || member.MustChange)) throw new AccessDenied();
+        if (member.Role == "Admin" && context.User.FindFirstValue(Assurance) != "aal2") throw new StepUpRequired(StepUpRequired.Mfa);
+        if (sensitive && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(long.Parse(context.User.FindFirstValue(StrongAt)!, CultureInfo.InvariantCulture)) > StepUpRequired.Window)
+            throw new StepUpRequired(StepUpRequired.Recent);
+        return member;
+    }
+
+    // "amr" keeps the time of the code itself across token renewals.
+    private static long StrongAuthentication(ClaimsPrincipal token)
+    {
+        long latest = 0;
+        foreach (var claim in token.FindAll("amr"))
+        {
+            try
+            {
+                using var method = JsonDocument.Parse(claim.Value);
+                if (method.RootElement.GetProperty("method").GetString() == "totp") latest = Math.Max(latest, method.RootElement.GetProperty("timestamp").GetInt64());
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
+        }
+        return latest;
+    }
+}

@@ -5,18 +5,19 @@ using Agropecuaria.Domain;
 namespace Agropecuaria.Application;
 
 public sealed record CloudAccountActor(Guid TenantId, Guid StoreId, Guid OperatorId, string Uid);
-public sealed record ProvisioningTicket(Guid OperationId, string FirebaseUid, Guid OperatorId,
+public sealed record ProvisioningTicket(Guid OperationId, string PrincipalId, Guid OperatorId,
     string Email, string DisplayName, string Role, UserView? Completed);
 public sealed class CloudAccountConflict : Exception;
 public interface ICloudProvisioningJournal
 {
     ProvisioningTicket PrepareUser(CloudAccountActor actor, CreateUserRequest request);
-    UserView CompleteUser(CloudAccountActor actor, Guid operationId);
+    UserView CompleteUser(CloudAccountActor actor, Guid operationId, string subject);
     void MarkUserConflict(CloudAccountActor actor, Guid operationId);
 }
 public interface ICloudAccountProvider
 {
-    Task EnsureAsync(ProvisioningTicket ticket, string temporaryPassword, CancellationToken ct);
+    // Creates the account reserved for this principal, or recognizes it after a lost response. Returns the provider's subject.
+    Task<string> EnsureAsync(string principal, string email, string password, CancellationToken ct);
 }
 public sealed class CloudAccountsService(ICloudProvisioningJournal journal, ICloudAccountProvider provider)
 {
@@ -30,13 +31,14 @@ public sealed class CloudAccountsService(ICloudProvisioningJournal journal, IClo
         var normalized = request with { Username = email.Address.ToLowerInvariant(), DisplayName = request.DisplayName.Trim() };
         var ticket = journal.PrepareUser(actor, normalized);
         if (ticket.Completed != null) return ticket.Completed;
-        try { await provider.EnsureAsync(ticket, request.TemporaryPassword, ct); }
+        string subject;
+        try { subject = await provider.EnsureAsync(ticket.PrincipalId, ticket.Email, request.TemporaryPassword, ct); }
         catch (CloudAccountConflict)
         {
             journal.MarkUserConflict(actor, ticket.OperationId);
             throw new OperationConflict("La identidad ya existe o requiere revisión. No se reemplaza su contraseña ni se concede acceso; use el futuro flujo de invitación.");
         }
-        return journal.CompleteUser(actor, ticket.OperationId);
+        return journal.CompleteUser(actor, ticket.OperationId, subject);
     }
 }
 public interface ICloudAuditAuthority

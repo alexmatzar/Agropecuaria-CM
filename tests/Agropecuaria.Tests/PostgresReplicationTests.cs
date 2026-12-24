@@ -5,13 +5,12 @@ using Agropecuaria.Cloud.Infrastructure;
 using Agropecuaria.Contracts;
 using Agropecuaria.Domain;
 using Agropecuaria.Infrastructure;
-using Npgsql;
 using Xunit;
 using Xunit.Abstractions;
 
 namespace Agropecuaria.Tests;
 
-[Trait("Category", "PostgreSQL")]
+[Trait("Category", "Supabase")]
 public sealed class PostgresReplicationTests : IDisposable
 {
     private readonly PostgresFixture database = new();
@@ -25,8 +24,7 @@ public sealed class PostgresReplicationTests : IDisposable
     public PostgresReplicationTests(ITestOutputHelper output)
     {
         this.output = output;
-        directory = new(() => database.Open(), true); directory.Initialize();
-        owner = directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "owner-uid", "owner@example.test", "Owner");
+        directory = database.Directory; owner = database.Bootstrap();
         identity = new(owner.TenantId, owner.StoreId, Guid.NewGuid(), "GTQ");
         cloud = new(database.Open);
         source = Local("source", identity);
@@ -182,10 +180,12 @@ public sealed class PostgresReplicationTests : IDisposable
     [Fact]
     public void MigrationsAreTransactionalRepeatableAndDetectAlteredHistory()
     {
-        directory.Initialize(); Assert.Equal(8, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
-        using (var connection = database.Open())
-        using (var command = new NpgsqlCommand("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1", connection)) command.ExecuteNonQuery();
-        Assert.Throws<InvalidOperationException>(directory.Initialize);
+        using var connection = database.OpenOwner(); using var app = database.Open();
+        CloudSchema.Migrate(connection); CloudSchema.Verify(app);
+        Assert.Equal(9, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        database.Execute("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1");
+        Assert.Throws<InvalidOperationException>(() => CloudSchema.Migrate(connection));
+        Assert.Throws<InvalidOperationException>(() => CloudSchema.Verify(app));
     }
     [Fact]
     public async Task ConcurrentDuplicatesAndLostReceiptsAreIdempotent()
@@ -220,7 +220,7 @@ public sealed class PostgresReplicationTests : IDisposable
             { Payload = JsonSerializer.Serialize(purchase with { TotalCostMinor = 1 }) }));
         Assert.Equal(3, database.Scalar<long>("SELECT head_cursor FROM cloud_replication"));
         Assert.Equal(482_000_000, database.Scalar<long>("SELECT stock_base FROM cloud_products"));
-        var second = directory.Add(owner, "other-admin", "second@example.test", "Second", "Admin");
+        var second = database.Add(owner, "other-admin", "second@example.test", "Second", "Admin");
         directory.SetPasswordChange(owner, second.Id, false);
         second = directory.Get(owner.TenantId, owner.StoreId, second.Uid)!;
         directory.Update(second, owner.Id, new("Viewer", true));
@@ -252,7 +252,7 @@ public sealed class PostgresReplicationTests : IDisposable
         cloud.Accept(writer, events[1]);
         var wrong = sale with { Cash = sale.Cash! with { ChangeMinor = 1 } };
         Assert.Throws<RuleViolation>(() => cloud.Accept(writer, events[2] with { Payload = JsonSerializer.Serialize(wrong) }));
-        var second = directory.Add(owner, "supervisor", "supervisor@example.test", "Second", "Admin");
+        var second = database.Add(owner, "supervisor", "supervisor@example.test", "Second", "Admin");
         directory.SetPasswordChange(owner, second.Id, false);
         second = directory.Get(owner.TenantId, owner.StoreId, second.Uid)!;
         directory.Update(second, owner.Id, new("Viewer", true));
@@ -284,7 +284,7 @@ public sealed class PostgresReplicationTests : IDisposable
     public void CentralPermissionsDiscountAndRefundAreCheckedBeforeChangingStockOrCursor()
     {
         var writer = Actor(Register());
-        var staff = directory.Add(owner, "cashier-id", "cashier@example.test", "Cashier", "Cashier");
+        var staff = database.Add(owner, "cashier-id", "cashier@example.test", "Cashier", "Cashier");
         directory.SetPasswordChange(owner, staff.Id, false);
         staff = directory.GetById(owner.TenantId, owner.StoreId, staff.Id)!;
         staff = directory.Update(owner, staff.Id, new("Cashier", true, 500, staff.Version));
@@ -381,7 +381,7 @@ public sealed class PostgresReplicationTests : IDisposable
     [Fact]
     public async Task LastAdministratorRemainsProtectedUnderConcurrentDemotions()
     {
-        var other = directory.Add(owner, "second-uid", "second@example.test", "Second", "Admin");
+        var other = database.Add(owner, "second-uid", "second@example.test", "Second", "Admin");
         directory.SetPasswordChange(owner, other.Id, false); other = directory.Get(owner.TenantId, owner.StoreId, other.Uid)!;
         var results = await Task.WhenAll(new[] { owner, other }.Select(actor => Task.Run(() =>
         {

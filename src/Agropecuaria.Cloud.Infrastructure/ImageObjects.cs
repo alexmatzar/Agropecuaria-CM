@@ -1,7 +1,8 @@
-using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Agropecuaria.Application;
-using Google;
-using Google.Cloud.Storage.V1;
+using Agropecuaria.Domain;
 
 namespace Agropecuaria.Cloud.Infrastructure;
 
@@ -11,71 +12,39 @@ public interface IImageObjects
     Task CreateAsync(string key, byte[] bytes, CancellationToken ct);
 }
 
-public sealed class DevelopmentImageObjects(string root) : IImageObjects
+// Private bucket. Supabase Storage answers HTTP 400 for most failures; the real result is in the JSON body.
+public sealed class SupabaseImageObjects(SupabaseClient supabase) : IImageObjects
 {
-    private string Resolve(string key)
-    {
-        var directory = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
-        var path = Path.GetFullPath(Path.Combine(directory, key));
-        if (!path.StartsWith(directory, StringComparison.Ordinal)) throw new InvalidDataException();
-        return path;
-    }
+    private const string Bucket = "product-images";
 
+    // Null means that the object was proved absent. A denied or failed read never counts as absence.
     public async Task<byte[]?> ReadAsync(string key, CancellationToken ct)
     {
-        var file = new FileInfo(Resolve(key));
-        if (!file.Exists) return null;
-        if (file.Length > ProductImages.MaxBytes) throw new InvalidDataException();
-        return await File.ReadAllBytesAsync(file.FullName, ct);
+        using var response = await supabase.SendAsync(HttpMethod.Get, $"storage/v1/object/authenticated/{Bucket}/{key}", null, null, null, ct);
+        if (!response.IsSuccessStatusCode) return await ErrorAsync(response, ct) == "NoSuchKey" ? null : throw Unavailable();
+        if (response.Content.Headers.ContentLength > ProductImages.MaxBytes) throw new OperationConflict("El objeto guardado excede el límite de imagen.");
+        return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
     public async Task CreateAsync(string key, byte[] bytes, CancellationToken ct)
     {
-        var file = Resolve(key);
-        var parent = Path.GetDirectoryName(file)!;
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(parent);
-        else Directory.CreateDirectory(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var temp = file + "." + Guid.NewGuid().ToString("N");
-        try
-        {
-            await File.WriteAllBytesAsync(temp, bytes, ct);
-            try { File.Move(temp, file, overwrite: false); }
-            catch (IOException) when (File.Exists(file))
-            {
-                var existing = await ReadAsync(key, ct);
-                if (!bytes.AsSpan().SequenceEqual(existing)) throw new InvalidDataException();
-            }
-        }
-        finally { File.Delete(temp); }
+        using var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue("image/webp");
+        using var response = await supabase.SendAsync(HttpMethod.Post, $"storage/v1/object/{Bucket}/{key}", content, null, "false", ct);
+        if (response.IsSuccessStatusCode) return;
+        if (await ErrorAsync(response, ct) is not ("KeyAlreadyExists" or "ResourceAlreadyExists")) throw Unavailable();
+        // Another product, terminal or a lost receipt stored it first. Accept only identical bytes.
+        if (await ReadAsync(key, ct) is not { } stored || !stored.AsSpan().SequenceEqual(bytes)) throw new OperationConflict("El objeto guardado no coincide con la imagen.");
     }
-}
 
-public sealed class GoogleImageObjects(StorageClient client, string bucket) : IImageObjects
-{
-    public async Task<byte[]?> ReadAsync(string key, CancellationToken ct)
+    private static async Task<string?> ErrorAsync(HttpResponseMessage response, CancellationToken ct)
     {
         try
         {
-            using var output = new MemoryStream(new byte[ProductImages.MaxBytes], writable: true);
-            output.SetLength(0);
-            await client.DownloadObjectAsync(bucket, key, output, cancellationToken: ct);
-            return output.ToArray();
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            return body.ValueKind == JsonValueKind.Object && body.TryGetProperty("code", out var code) ? code.GetString() : null;
         }
-        catch (GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { return null; }
+        catch (JsonException) { return null; }
     }
-
-    public async Task CreateAsync(string key, byte[] bytes, CancellationToken ct)
-    {
-        using var input = new MemoryStream(bytes, writable: false);
-        try
-        {
-            await client.UploadObjectAsync(bucket, key, "image/webp", input,
-                new UploadObjectOptions { IfGenerationMatch = 0 }, cancellationToken: ct);
-        }
-        catch (GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.PreconditionFailed)
-        {
-            var existing = await ReadAsync(key, ct);
-            if (!bytes.AsSpan().SequenceEqual(existing)) throw new InvalidDataException();
-        }
-    }
+    private static CloudUnavailable Unavailable() => new("Almacenamiento temporalmente no disponible.");
 }

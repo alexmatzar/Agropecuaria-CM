@@ -1,38 +1,74 @@
-using System.Text.Json;
+using Agropecuaria.Cloud.Infrastructure;
 using Npgsql;
 
 namespace Agropecuaria.Tests;
 
-internal sealed class PostgresFixture : IDisposable
+// The disposable Supabase stack of scripts/supabase-local.sh --test. Its secrets are random and exist only in .data.
+internal static class TestStack
 {
-    private readonly string schema = "agro_test_" + Guid.NewGuid().ToString("N");
-    private readonly string adminConnection;
-    public string ConnectionString { get; }
-    public PostgresFixture()
+    private static readonly Lazy<Dictionary<string, string>> settings = new(() =>
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName, "Agropecuaria.slnx"))) root = root.Parent!;
-        var file = Environment.GetEnvironmentVariable("AGROPECUARIA_POSTGRES_CONFIG") ?? Path.Combine(root.FullName, ".data", "postgres-dev.json");
-        if (!File.Exists(file)) throw new InvalidOperationException("Falta PostgreSQL de pruebas: ejecute scripts/postgres-dev.sh docker-start.");
-        using var settings = JsonDocument.Parse(File.ReadAllText(file));
-        var value = settings.RootElement;
-        var builder = new NpgsqlConnectionStringBuilder
-        {
-            Host = "127.0.0.1", Port = value.GetProperty("port").GetInt32(), Username = value.GetProperty("username").GetString(),
-            Password = value.GetProperty("password").GetString(), Database = value.GetProperty("database").GetString(),
-            Pooling = false, Timeout = 5, CommandTimeout = 15, IncludeErrorDetail = false
-        };
-        adminConnection = builder.ConnectionString;
-        using var connection = new NpgsqlConnection(adminConnection); connection.Open();
+        var file = Path.Combine(root.FullName, ".data", "supabase", "test", "stack.env");
+        if (!File.Exists(file)) throw new InvalidOperationException("Falta Supabase de pruebas: bash scripts/supabase-local.sh --test init && bash scripts/supabase-local.sh --test start");
+        return File.ReadAllLines(file).Select(l => l.Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1].Trim('\''));
+    });
+    public static string Get(string name) => settings.Value[name];
+    public static string Url => $"http://127.0.0.1:{Get("API_PORT")}/";
+    public static string MailUrl => $"http://127.0.0.1:{Get("MAIL_PORT")}/";
+}
+
+// One temporary schema per test. pos_owner creates and inspects it; the code under test always runs as pos_app.
+internal sealed class PostgresFixture : IDisposable
+{
+    private readonly string schema = "agro_test_" + Guid.NewGuid().ToString("N");
+    public const string Issuer = "https://identity.test/auth/v1";
+    public string ConnectionString { get; }
+    public string OwnerConnectionString { get; }
+    public CloudDirectory Directory { get; }
+    public CloudDirectory Operator { get; }
+    public PostgresFixture(bool migrate = true, string issuer = Issuer)
+    {
+        OwnerConnectionString = Connection("pos_owner", "POS_OWNER_PASSWORD", schema);
+        ConnectionString = Connection("pos_app", "POS_APP_PASSWORD", schema);
+        using var connection = OpenOwner();
         using var command = new NpgsqlCommand($"CREATE SCHEMA \"{schema}\"", connection); command.ExecuteNonQuery();
-        builder.SearchPath = schema; ConnectionString = builder.ConnectionString;
+        if (migrate) CloudSchema.Migrate(connection);
+        Directory = new(Open, issuer); Operator = new(OpenOwner, issuer);
     }
-    public NpgsqlConnection Open() { var connection = new NpgsqlConnection(ConnectionString); connection.Open(); return connection; }
+    private static string Connection(string user, string password, string schema) => new NpgsqlConnectionStringBuilder
+    {
+        Host = "127.0.0.1", Port = int.Parse(TestStack.Get("DB_PORT"), System.Globalization.CultureInfo.InvariantCulture), Database = "postgres",
+        Username = user, Password = TestStack.Get(password), SearchPath = schema, SslMode = SslMode.Disable,
+        Pooling = false, Timeout = 5, CommandTimeout = 15, IncludeErrorDetail = false
+    }.ConnectionString;
+    public NpgsqlConnection Open() => Open(ConnectionString);
+    public NpgsqlConnection OpenOwner() => Open(OwnerConnectionString);
+    private static NpgsqlConnection Open(string value) { var connection = new NpgsqlConnection(value); connection.Open(); return connection; }
     public T Scalar<T>(string sql)
-    { using var connection = Open(); using var command = new NpgsqlCommand(sql, connection); return (T)command.ExecuteScalar()!; }
+    { using var connection = OpenOwner(); using var command = new NpgsqlCommand(sql, connection); return (T)command.ExecuteScalar()!; }
+    public void Execute(string sql)
+    { using var connection = OpenOwner(); using var command = new NpgsqlCommand(sql, connection); command.ExecuteNonQuery(); }
+    public Membership Bootstrap(string uid = "owner-uid", string email = "owner@example.test", Guid? tenant = null, Guid? store = null, string? subject = null) =>
+        Operator.Bootstrap(tenant ?? Guid.NewGuid(), store ?? Guid.NewGuid(), uid, subject ?? "subject-" + uid, email, "Owner");
+    // Fixture data only. Real accounts always go through the provisioning journal.
+    public Membership Add(Membership owner, string uid, string email, string name, string role, bool mustChange = true)
+    {
+        var member = new Membership(owner.TenantId, owner.StoreId, Guid.NewGuid(), uid, email, name, role, true, mustChange, 1);
+        using var connection = OpenOwner();
+        using var command = new NpgsqlCommand("""
+            INSERT INTO cloud_memberships(tenant_id,store_id,operator_id,uid,email,display_name,role,active,must_change,version)
+            VALUES(@tenant,@store,@id,@uid,@email,@name,@role,1,@change,1)
+            """, connection);
+        foreach (var (key, value) in new (string, object)[] { ("tenant", member.TenantId.ToString()), ("store", member.StoreId.ToString()),
+            ("id", member.Id.ToString()), ("uid", uid), ("email", email), ("name", name), ("role", role), ("change", mustChange ? 1 : 0) })
+            command.Parameters.AddWithValue(key, value);
+        command.ExecuteNonQuery(); return member;
+    }
     public void Dispose()
     {
-        using var connection = new NpgsqlConnection(adminConnection); connection.Open();
+        using var connection = OpenOwner();
         using var command = new NpgsqlCommand($"DROP SCHEMA \"{schema}\" CASCADE", connection); command.ExecuteNonQuery();
     }
 }

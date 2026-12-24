@@ -1,3 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
-  <ItemGroup><ProjectReference Include="../Agropecuaria.Cloud.Infrastructure/Agropecuaria.Cloud.Infrastructure.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Agropecuaria.Cloud.Infrastructure/Agropecuaria.Cloud.Infrastructure.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- Transitive of JwtBearer, raised past GHSA-jhxf-6qff-p2jg. Remove when JwtBearer brings 10.0.16 itself. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
 </Project>

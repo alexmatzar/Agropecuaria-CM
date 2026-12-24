@@ -3,6 +3,13 @@ using Agropecuaria.Contracts;
 namespace Agropecuaria.Application;
 
 public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.") : Exception(message);
+// The account is valid but this operation needs a second factor. It never revokes the session.
+public sealed class StepUpRequired(string code) : Exception(code == Mfa ? "Se requiere el código del segundo factor." : "Confirme esta operación con un código reciente del segundo factor.")
+{
+    public const string Mfa = "mfa_required", Recent = "reauthentication_required";
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
+    public string Code => code;
+}
 public sealed class CloudIdentityRejected() : Exception("No se pudo validar la cuenta o sus permisos en la nube.");
 public sealed record FirebaseCredentials(string IdToken, string RefreshToken, string Uid);
 public interface IFirebaseSignIn

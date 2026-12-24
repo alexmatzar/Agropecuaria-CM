@@ -3,8 +3,6 @@
     <EmbeddedResource Include="Migrations/*.sql" />
     <ProjectReference Include="../Agropecuaria.Application/Agropecuaria.Application.csproj" />
     <ProjectReference Include="../Agropecuaria.Infrastructure/Agropecuaria.Infrastructure.csproj" />
-    <PackageReference Include="FirebaseAdmin" />
     <PackageReference Include="Npgsql" />
-    <PackageReference Include="Google.Cloud.Storage.V1" />
   </ItemGroup>
 </Project>

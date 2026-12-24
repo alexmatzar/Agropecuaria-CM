@@ -1,7 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Google.Cloud.Storage.V1;
-using StorageObject = Google.Apis.Storage.v1.Data.Object;
 using System.Security.Cryptography;
 using Agropecuaria.Application;
 using Agropecuaria.Cloud.Infrastructure;
@@ -137,18 +135,6 @@ public sealed class ProductImageTests : IDisposable
     }
 
     [Fact]
-    public async Task ParallelStorageRetriesNeverOverwriteAnObject()
-    {
-        var storage = new DevelopmentImageObjects(root);
-        var image = ImageCodec.Compress(Sample(), "image/png");
-        const string name = "images/v1/shop/key.webp";
-        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => storage.CreateAsync(name, image, default)));
-        Assert.Equal(image, await storage.ReadAsync(name, default));
-        await Assert.ThrowsAsync<InvalidDataException>(() => storage.CreateAsync(name, [1, 2], default));
-        Assert.Single(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
-    }
-
-    [Fact]
     public async Task LostUploadResponseUsesHeadOnRetryWithoutSendingBytesAgain()
     {
         var store = new SqlitePosStore(Path.Combine(root, "db"), identity, RandomNumberGenerator.GetBytes(32));
@@ -180,46 +166,6 @@ public sealed class ProductImageTests : IDisposable
             var response = new HttpResponseMessage(Writes == 0 ? HttpStatusCode.NotFound : HttpStatusCode.OK);
             if (Writes != 0) response.Headers.ETag = new EntityTagHeaderValue($"\"{hash}\"");
             return Task.FromResult(response);
-        }
-    }
-
-    [Fact]
-    public async Task GoogleAdapterUsesCreateOnlyAndChecksConflictingContent()
-    {
-        var client = new FakeStorage();
-        var objects = new GoogleImageObjects(client, "test-only");
-        var image = ImageCodec.Compress(Sample(), "image/png");
-        const string name = "images/v1/key.webp";
-        Assert.Null(await objects.ReadAsync(name, default));
-        await objects.CreateAsync(name, image, default);
-        await objects.CreateAsync(name, image, default);
-        Assert.Equal(image, await objects.ReadAsync(name, default));
-        await Assert.ThrowsAsync<InvalidDataException>(() => objects.CreateAsync(name, [1], default));
-    }
-
-    private sealed class FakeStorage : StorageClient
-    {
-        private byte[]? saved;
-        public override async Task<StorageObject> UploadObjectAsync(string bucket, string objectName, string contentType,
-            Stream source, UploadObjectOptions? options, CancellationToken cancellationToken,
-            IProgress<Google.Apis.Upload.IUploadProgress>? progress)
-        {
-            Assert.Equal(0, options!.IfGenerationMatch);
-            Assert.Equal("image/webp", contentType);
-            if (saved != null) throw new Google.GoogleApiException("test", "exists") { HttpStatusCode = HttpStatusCode.PreconditionFailed };
-            using var buffer = new MemoryStream();
-            await source.CopyToAsync(buffer, cancellationToken);
-            saved = buffer.ToArray();
-            return new StorageObject();
-        }
-
-        public override async Task<StorageObject> DownloadObjectAsync(string bucket, string objectName, Stream destination,
-            DownloadObjectOptions? options, CancellationToken cancellationToken,
-            IProgress<Google.Apis.Download.IDownloadProgress>? progress)
-        {
-            if (saved == null) throw new Google.GoogleApiException("test", "not found") { HttpStatusCode = HttpStatusCode.NotFound };
-            await destination.WriteAsync(saved, cancellationToken);
-            return new StorageObject();
         }
     }
 

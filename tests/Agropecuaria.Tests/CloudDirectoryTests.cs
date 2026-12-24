@@ -1,24 +1,20 @@
+using Agropecuaria.Application;
 using Agropecuaria.Cloud.Infrastructure;
 using Agropecuaria.Contracts;
 using Agropecuaria.Domain;
-using Agropecuaria.Infrastructure;
 using Xunit;
 
 namespace Agropecuaria.Tests;
 
+[Trait("Category", "Supabase")]
 public sealed class CloudDirectoryTests : IDisposable
 {
-    private readonly string path = Path.Combine(Path.GetTempPath(), "agropecuaria-memberships-" + Guid.NewGuid().ToString("N"));
+    private readonly PostgresFixture database = new();
     private readonly CloudDirectory directory;
     private readonly Membership owner;
-    public CloudDirectoryTests()
-    {
-        Directory.CreateDirectory(path);
-        directory = new(() => SqliteDatabase.Open(Path.Combine(path, "cloud.db")), false); directory.Initialize();
-        owner = directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "firebase-owner", "owner@example.test", "Owner");
-    }
+    public CloudDirectoryTests() { directory = database.Directory; owner = database.Bootstrap(); }
     [Fact]
-    public void FirebaseUidAloneDoesNotGrantAccessToAnotherBusiness()
+    public void AuthenticatedPrincipalAloneDoesNotGrantAccessToAnotherBusiness()
     {
         Assert.NotNull(directory.Get(owner.TenantId, owner.StoreId, owner.Uid));
         Assert.Null(directory.Get(Guid.NewGuid(), owner.StoreId, owner.Uid));
@@ -27,8 +23,8 @@ public sealed class CloudDirectoryTests : IDisposable
     [Fact]
     public void DiscoveryReturnsOnlyActiveMembershipsForAuthenticatedUid()
     {
-        directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "other-owner", "other@example.test", "Other");
-        var viewer = directory.Add(owner, "viewer", "viewer@example.test", "Viewer", "Viewer");
+        database.Bootstrap("other-owner", "other@example.test");
+        var viewer = database.Add(owner, "viewer", "viewer@example.test", "Viewer", "Viewer");
         Assert.Equal(new StoreAccess(owner.TenantId, owner.StoreId, "Admin"), Assert.Single(directory.Discover(owner.Uid)));
         Assert.Single(directory.Discover(viewer.Uid));
         directory.Update(owner, viewer.Id, new("Viewer", false));
@@ -40,23 +36,23 @@ public sealed class CloudDirectoryTests : IDisposable
     {
         Assert.Throws<OperationConflict>(() => directory.Update(owner, owner.Id, new("Viewer", true)));
         Assert.Throws<OperationConflict>(() => directory.Update(owner, owner.Id, new("Admin", false)));
-        Assert.Throws<OperationConflict>(() => directory.Bootstrap(owner.TenantId, owner.StoreId, "other", "other@example.test", "Other"));
+        Assert.Throws<OperationConflict>(() => database.Bootstrap("other", "other@example.test", owner.TenantId, owner.StoreId));
     }
     [Fact]
     public void RoleAndStatusArePersistedAndVersionedInAuthority()
     {
-        var cashier = directory.Add(owner, "cashier", "cashier@example.test", "Cashier", "Cashier");
+        var cashier = database.Add(owner, "cashier", "cashier@example.test", "Cashier", "Cashier");
         var changed = directory.Update(owner, cashier.Id, new("Viewer", false));
         Assert.Equal(2, changed.Version); Assert.False(changed.Active);
-        var reopened = new CloudDirectory(() => SqliteDatabase.Open(Path.Combine(path, "cloud.db")), false);
+        var reopened = new CloudDirectory(database.Open, PostgresFixture.Issuer);
         Assert.Equal("Viewer", reopened.Get(owner.TenantId, owner.StoreId, "cashier")!.Role);
     }
     [Fact]
     public void OnlyActiveAdminsCanGrantVersionedLimitsToIndividualCashiers()
     {
-        var first = directory.Add(owner, "a", "a@example.test", "Cashier A", "Cashier");
-        var second = directory.Add(owner, "b", "b@example.test", "Cashier B", "Cashier");
-        var manager = directory.Add(owner, "boss", "boss@example.test", "Manager", "Admin");
+        var first = database.Add(owner, "a", "a@example.test", "Cashier A", "Cashier");
+        var second = database.Add(owner, "b", "b@example.test", "Cashier B", "Cashier");
+        var manager = database.Add(owner, "boss", "boss@example.test", "Manager", "Admin");
         directory.SetPasswordChange(owner, manager.Id, false);
         manager = directory.GetById(owner.TenantId, owner.StoreId, manager.Id)!;
         var grant = new UpdateUserRequest("Cashier", true, 725, first.Version);
@@ -80,19 +76,20 @@ public sealed class CloudDirectoryTests : IDisposable
     [Fact]
     public void MembershipIdFromAnotherTenantCannotBeModified()
     {
-        var other = directory.Bootstrap(Guid.NewGuid(), Guid.NewGuid(), "other-owner", "other@example.test", "Other");
+        var other = database.Bootstrap("other-owner", "other@example.test");
         Assert.Throws<AccessDenied>(() => directory.Update(owner, other.Id, new("Viewer", false)));
         Assert.True(directory.Get(other.TenantId, other.StoreId, other.Uid)!.Active);
     }
     [Fact]
     public void CashierAndStaleAdminCannotAdministerUsers()
     {
-        var cashier = directory.Add(owner, "cashier", "cashier@example.test", "Cashier", "Cashier");
-        Assert.Throws<AccessDenied>(() => directory.Add(cashier, "attacker", "attacker@example.test", "Attacker", "Admin"));
-        var second = directory.Add(owner, "second-admin", "second@example.test", "Second", "Admin");
+        var cashier = database.Add(owner, "cashier", "cashier@example.test", "Cashier", "Cashier");
+        var actor = new CloudAccountActor(cashier.TenantId, cashier.StoreId, cashier.Id, cashier.Uid);
+        Assert.Throws<AccessDenied>(() => directory.PrepareUser(actor, new("attacker@example.test", "Attacker", "Admin", "", Guid.NewGuid())));
+        var second = database.Add(owner, "second-admin", "second@example.test", "Second", "Admin");
         directory.SetPasswordChange(owner, second.Id, false);
         directory.Update(owner, owner.Id, new("Viewer", true));
         Assert.Throws<AccessDenied>(() => directory.List(owner));
     }
-    public void Dispose() => Directory.Delete(path, true);
+    public void Dispose() => database.Dispose();
 }

@@ -20,7 +20,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         if (request.Secret is not { Length: 44 }) throw new RuleViolation("Secreto de dispositivo inválido.");
         try { secret = Convert.FromBase64String(request.Secret); } catch (FormatException) { throw new RuleViolation("Secreto de dispositivo inválido."); }
         if (secret.Length != 32) throw new RuleViolation("Secreto de dispositivo inválido.");
-        using var connection = open(); using var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+        using var connection = open(); using var transaction = CloudScope.Store(connection, actor.TenantId, actor.StoreId);
         LockStore(connection, transaction, actor.TenantId, actor.StoreId);
         RequireAdmin(connection, transaction, actor);
         Execute(connection, transaction, "INSERT INTO cloud_replication(tenant_id,store_id) VALUES(@tenant,@store) ON CONFLICT DO NOTHING", Scope(actor.TenantId, actor.StoreId));
@@ -63,7 +63,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
     }
     public void Revoke(Membership actor, Guid device)
     {
-        using var connection = open(); using var transaction = connection.BeginTransaction();
+        using var connection = open(); using var transaction = CloudScope.Store(connection, actor.TenantId, actor.StoreId);
         LockStore(connection, transaction, actor.TenantId, actor.StoreId); RequireAdmin(connection, transaction, actor);
         if (Execute(connection, transaction, "UPDATE cloud_devices SET active=false WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device",
             [.. Scope(actor.TenantId, actor.StoreId), ("device", device)]) != 1) throw new AccessDenied();
@@ -76,7 +76,8 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         try { bytes = Convert.FromBase64String(secret); } catch (FormatException) { return null; }
         if (bytes.Length != 32) return null;
         using var connection = open();
-        using var command = Command(connection, null, "SELECT secret_hash FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device AND active",
+        using var transaction = CloudScope.Begin(connection, IsolationLevel.ReadCommitted, ("app.device_key", $"{tenant}/{store}/{device}"));
+        using var command = Command(connection, transaction, "SELECT secret_hash FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device AND active",
             [.. Scope(tenant, store), ("device", device)]);
         return command.ExecuteScalar() is byte[] hash && CryptographicOperations.FixedTimeEquals(hash, SHA256.HashData(bytes)) ? new(tenant, store, device) : null;
     }
@@ -85,7 +86,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         BusinessEvents.ValidateEnvelope(envelope);
         if (envelope.TenantId != actor.TenantId || envelope.StoreId != actor.StoreId || envelope.DeviceId != actor.DeviceId) throw new AccessDenied();
         var hash = BusinessEvents.Hash(envelope);
-        using var connection = open(); using var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+        using var connection = open(); using var transaction = CloudScope.Store(connection, actor.TenantId, actor.StoreId);
         LockStore(connection, transaction, actor.TenantId, actor.StoreId);
         var (canWrite, lastSequence) = Device(connection, transaction, actor);
         if (!canWrite) throw new AccessDenied();
@@ -135,7 +136,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
     public CloudChangePage Pull(DeviceIdentity actor, long after, int limit)
     {
         if (after < 0 || limit is < 1 or > 100) throw new RuleViolation("Cursor o tamaño de página inválido.");
-        using var connection = open(); using var transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+        using var connection = open(); using var transaction = CloudScope.Store(connection, actor.TenantId, actor.StoreId, IsolationLevel.RepeatableRead);
         Device(connection, transaction, actor);
         var head = (long)Scalar(connection, transaction, "SELECT head_cursor FROM cloud_replication WHERE tenant_id=@tenant AND store_id=@store", Scope(actor.TenantId, actor.StoreId))!;
         if (after > head) throw new OperationConflict("Cursor local por delante del servidor; se requiere conciliación.");
@@ -271,7 +272,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         Execute(connection, transaction, "INSERT INTO cloud_device_audit(tenant_id,store_id,device_id,actor_uid,action) VALUES(@tenant,@store,@device,@uid,@action)",
             [.. Scope(actor.TenantId, actor.StoreId), ("device", device), ("uid", actor.Uid), ("action", action)]);
     private static (string, object?)[] Scope(Guid tenant, Guid store) => [("tenant", tenant.ToString()), ("store", store.ToString())];
-    private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, params (string Name, object? Value)[] values)
+    private static NpgsqlCommand Command(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, params (string Name, object? Value)[] values)
     {
         var command = new NpgsqlCommand(sql, connection, transaction);
         foreach (var (name, value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);

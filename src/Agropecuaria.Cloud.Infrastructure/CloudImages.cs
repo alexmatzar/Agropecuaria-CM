@@ -31,7 +31,7 @@ public sealed partial class CloudReplication
     public string ImageKey(DeviceIdentity device, string hash, bool write)
     {
         ProductImages.RequireHash(hash);
-        using var db = open(); using var tx = db.BeginTransaction();
+        using var db = open(); using var tx = CloudScope.Store(db, device.TenantId, device.StoreId);
         var access = Device(db, tx, device);
         if (write && !access.CanWrite) throw new AccessDenied();
         if (Scalar(db, tx, "SELECT 1 FROM cloud_product_images WHERE tenant_id=@tenant AND store_id=@store AND hash=@hash LIMIT 1",
