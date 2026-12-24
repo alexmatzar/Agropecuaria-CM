@@ -185,6 +185,8 @@ public sealed class SyncSchedulingTests : IDisposable
         Assert.Null(sync.Status.LastSuccessUtc);
         cloud.Fail = null; await sync.RunOnceAsync();
         Assert.Equal(0, store.PendingCount()); Assert.Single(cloud.Events);
+        cloud.Fail = _ => new(HttpStatusCode.OK) { Content = Page() }; await sync.RunOnceAsync(); // The same page instead of the feed.
+        Assert.Equal(("AttentionRequired", "sync_rejected"), (sync.Status.State, sync.Status.ErrorCode));
     }
 
     [Fact]

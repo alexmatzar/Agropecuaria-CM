@@ -20,19 +20,19 @@ Las garantías no cambiaron: orden por dispositivo, acuse solo después de confi
 
 | Medida | p50 | p95 | p99 | Máximo | Objetivo |
 |---|---:|---:|---:|---:|---|
-| Confirmación local, 1 000 ventas seguidas | 2,7 ms | **5,4 ms** | 155,4 ms | 307,8 ms | p95 < 250 ms |
-| Confirmación local sin nube, 100 ventas | 4,9 ms | 5,8 ms | 8,6 ms | 157,8 ms | — |
-| Desde la venta hasta el acuse central, 100 ventas espaciadas | 301 ms | **545 ms** | 682 ms | 686 ms | p95 < 5 s |
+| Confirmación local, 1 000 ventas seguidas | 3,0 ms | **6,4 ms** | 156,0 ms | 173,8 ms | p95 < 250 ms |
+| Confirmación local sin nube, 100 ventas | 4,7 ms | 5,9 ms | 6,6 ms | 160,0 ms | — |
+| Desde la venta hasta el acuse central, 100 ventas espaciadas | 208 ms | **492 ms** | 655 ms | 659 ms | p95 < 5 s |
 
 | Medida | Valor |
 |---|---:|
-| 1 000 ventas registradas por la API local | 5,5 s |
-| Cola vacía después de la última | 21,6 s, unas 37 ventas por segundo |
-| 100 ventas pendientes, desde que la autoridad vuelve | 4,1 s |
-| Solicitudes para entregar 1 000 ventas | 1 002 |
-| Subida y bajada HTTP por venta | 3 217 y 501 bytes |
+| 1 000 ventas registradas por la API local | 6,0 s |
+| Cola vacía después de la última | 20,2 s, unas 38 ventas por segundo |
+| 100 ventas pendientes, desde que la autoridad vuelve | 4,4 s |
+| Solicitudes para entregar 1 000 ventas | 1 006 |
+| Subida y bajada HTTP por venta | 3 218 y 832 bytes |
 | Tamaño medio del evento de venta | 2 865 bytes, máximo 3 137 |
-| Crecimiento de SQLite cifrada por venta | 5 219 bytes |
+| Crecimiento de SQLite cifrada por venta | 5 231 bytes |
 | Reposo, 180 s | 2 solicitudes, 570 bytes de subida y 642 de bajada. Ninguna a Auth |
 
 Al final se compararon la caja y la nube: 1 200 ventas, 1 200 identificadores distintos y Q34 800,00, el importe que corresponde a las líneas vendidas.
@@ -48,7 +48,7 @@ bash scripts/supabase-local.sh --test measure 1000
 
 MacBook Pro con Apple M4, 10 núcleos y 16 GB; compilación Debug; Docker Desktop. Cloud.Api y LocalApi son los procesos reales, con SQLite cifrada y Supabase local. [demo.mjs](../tools/supabase/demo.mjs) crea un negocio, registra ventas de una a tres líneas por HTTP y cronometra desde la solicitud hasta la respuesta. Un contador entre la caja y los servicios suma solicitudes y bytes en texto claro: no incluye TLS ni TCP. El acuse se observa consultando `/api/sync/status`, lo que añade unos milisegundos. Para la recuperación se mata Cloud.Api, se venden 100 y se vuelve a iniciar. Una ejecución dura unos cinco minutos, tres de ellos de reposo.
 
-Es una sola ejecución en un equipo de desarrollo. Repetirla antes de usar las cifras para dimensionar.
+La tabla muestra la segunda de dos ejecuciones, hecha sobre el código posterior a la auditoría. La primera dio resultados parecidos: p95 de 5,4 ms en la confirmación local y 545 ms hasta el acuse, 21,6 s para vaciar la cola, y las mismas dos solicitudes en reposo. La bajada por venta varió más, de 501 a 832 bytes, porque depende de cuántas ventas propias devuelve la descarga. Dos ejecuciones en un equipo de desarrollo no bastan para dimensionar.
 
 ## Lo que no está medido
 
