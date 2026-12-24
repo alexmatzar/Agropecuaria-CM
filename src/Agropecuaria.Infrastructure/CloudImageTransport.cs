@@ -35,7 +35,6 @@ public sealed partial class CloudSyncTransport : IImageTransport
 
     private static void RequireSuccess(HttpResponseMessage response)
     {
-        if (Outcome(response.StatusCode) == DeliveryOutcome.Unavailable) throw new CloudUnavailable("Almacenamiento temporalmente no disponible.");
         if (!response.IsSuccessStatusCode) throw new ReplicationRejected();
     }
 }

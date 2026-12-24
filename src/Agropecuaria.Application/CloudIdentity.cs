@@ -2,7 +2,10 @@ using Agropecuaria.Contracts;
 
 namespace Agropecuaria.Application;
 
-public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.") : Exception(message);
+public sealed class CloudUnavailable(string message = "Se requiere conexión con el servicio de identidad.", TimeSpan? retryAfter = null) : Exception(message)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
 public sealed class CloudIdentityRejected() : Exception("No se pudo validar la cuenta o sus permisos en la nube.");
 public sealed record FirebaseCredentials(string IdToken, string RefreshToken, string Uid);
 public interface IFirebaseSignIn

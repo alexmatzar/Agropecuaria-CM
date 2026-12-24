@@ -120,7 +120,6 @@ public sealed class ReplicationTests : IDisposable
     private sealed class RevokedTransport : IChangeTransport
     {
         public bool IsConfigured => true;
-        public Task<DeliveryOutcome> ProbeAsync(CancellationToken ct) => Task.FromResult(DeliveryOutcome.Unauthorized);
         public Task<DeliveryOutcome> SendAsync(SyncEnvelope e, CancellationToken ct) => Task.FromResult(DeliveryOutcome.Unauthorized);
         public Task<CloudChangePage> PullAsync(long after, CancellationToken ct) => throw new CloudIdentityRejected();
     }

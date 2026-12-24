@@ -100,6 +100,7 @@ public sealed partial class SqlitePosStore : IReplicationStore
         Execute(connection, transaction, "UPDATE replication_state SET credential=$secret,can_write=$write,ready=$ready,registration_pending=0 WHERE singleton=1",
             ("$secret", device.Secret), ("$write", device.CanWrite ? 1 : 0), ("$ready", recovery == null && device.HeadCursor == 0 ? 1 : 0));
         transaction.Commit();
+        EventsCommitted.Raise(); // The first cycle of a new device must not wait for the idle interval.
     }
     public long CloudCursor()
     {
@@ -180,6 +181,7 @@ public sealed partial class SqlitePosStore : IReplicationStore
         Execute(connection, transaction, "UPDATE replication_state SET cloud_cursor=$cursor,ready=CASE WHEN $ready=1 THEN 1 ELSE ready END WHERE singleton=1",
             ("$cursor", cursor), ("$ready", ready ? 1 : 0));
         transaction.Commit();
+        PageApplied.Raise(); // A photo can move once its event is in the central feed.
     }
     private SyncEnvelope? LocalEnvelope(SqliteConnection connection, SqliteTransaction transaction, Guid id)
     {
