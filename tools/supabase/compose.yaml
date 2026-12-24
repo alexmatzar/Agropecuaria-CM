@@ -11,7 +11,7 @@ x-common: &common
 services:
   db:
     <<: *common
-    image: public.ecr.aws/supabase/postgres:17.12.0.012@sha256:407e2a430da86b95e9bd135dc2fab113265a6074d9c64b20e4f098829c98f626
+    image: ghcr.io/supabase/postgres:17.12.0.012@sha256:407e2a430da86b95e9bd135dc2fab113265a6074d9c64b20e4f098829c98f626
     ports: ["127.0.0.1:${DB_PORT}:5432"]
     environment:
       POSTGRES_HOST: /var/run/postgresql
@@ -36,7 +36,7 @@ services:
 
   auth:
     <<: *common
-    image: public.ecr.aws/supabase/gotrue:v2.200.0@sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e
+    image: ghcr.io/supabase/gotrue:v2.200.0@sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e
     depends_on: { db: { condition: service_healthy } }
     environment:
       GOTRUE_API_HOST: 0.0.0.0
@@ -86,7 +86,7 @@ services:
 
   storage:
     <<: *common
-    image: public.ecr.aws/supabase/storage-api:v1.112.34@sha256:5a951027bf9999b78d88f27a4580bcbcfd3976e0191d9170fb210f7a80b658df
+    image: ghcr.io/supabase/storage-api:v1.112.34@sha256:5a951027bf9999b78d88f27a4580bcbcfd3976e0191d9170fb210f7a80b658df
     depends_on: { db: { condition: service_healthy } }
     environment:
       ANON_KEY: ${ANON_JWT}
@@ -114,7 +114,7 @@ services:
 
   gateway:
     <<: *common
-    image: public.ecr.aws/supabase/kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
+    image: ghcr.io/supabase/kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
     ports: ["127.0.0.1:${API_PORT}:8000"]
     environment:
       KONG_DATABASE: "off"
@@ -132,7 +132,7 @@ services:
 
   mail:
     <<: *common
-    image: public.ecr.aws/supabase/mailpit:v1.31.3@sha256:ed9b00c609e77e99c79b93f1178255ebc271868920f2c69a8d166bd5634ed10d
+    image: ghcr.io/supabase/mailpit:v1.31.3@sha256:ed9b00c609e77e99c79b93f1178255ebc271868920f2c69a8d166bd5634ed10d
     ports: ["127.0.0.1:${MAIL_PORT}:8025"]
 
 volumes:
