@@ -1,93 +1,90 @@
 # ADR 003 — identidad central y sesión local sin conexión
 
-> **Actualización del 22 de diciembre de 2026.** [ADR 005](cloud-supabase.md) sustituye al proveedor por Supabase. Las referencias a Firebase documentan las pruebas existentes y la migración de identidad. No crear un proyecto Google para el POS.
-
-Fecha: 2026-10-31. Aceptada e implementada como integración local con emulador. Sustituye la elección de contraseñas y operadores locales de ADR 002; conserva su diseño de cifrado y recuperación de datos.
-
-Actualización 2026-11-01: [ADR 004](database-sync.md) incorpora PostgreSQL probado, credenciales de dispositivo y sincronización comercial. Continúa sin proyecto Firebase real o nube desplegada.
+Decidido el 31 de octubre de 2026 con Firebase. Desde el 24 de diciembre de 2026 el proveedor es Supabase Auth, según [ADR 005](cloud-supabase.md); cambia el adaptador y se añade segundo factor, no la política de sesión. Verificado contra Supabase local. No hay proyecto remoto. [Cómo se migró](supabase-migration.md).
 
 ## Responsabilidades
 
-| Componente | Responsabilidad | Estado |
+Autenticación y autorización son decisiones distintas.
+
+| Componente | Responsabilidad |
+|---|---|
+| Supabase Auth | Cuenta, contraseña, segundo factor, sesión y emisión de JWT. Alta pública desactivada |
+| Cloud.Api | Verifica el JWT, comprueba que la sesión siga viva y decide permisos con la membresía vigente |
+| PostgreSQL | Membresías, rol, límite de descuento, versión y vínculo de identidad, con [seguridad por fila](security.md#aislamiento-entre-negocios) |
+| LocalApi / servicio Windows | Sesión opaca local, concesión offline y renovación |
+| SQLite cifrada | Caché de permisos y token de renovación. Sin contraseñas ni derivados |
+| WPF | Presentación. Recibe solo el token local opaco. Pantalla de login pendiente |
+
+`IIdentityProvider` e `ICloudAuthority` no nombran al proveedor. El rol nunca se toma del JWT, de metadatos de usuario ni de lo que envíe la interfaz.
+
+## Acceso y renovación
+
+1. LocalApi envía correo y contraseña a Supabase Auth por HTTPS. En desarrollo se admite HTTP solo en loopback. El equipo usa la clave publicable; arranca con error si se configura otra.
+2. Si la persona es administradora, se exige un código TOTP y la sesión sube a nivel `aal2`.
+3. Cloud.Api valida firma ES256 contra JWKS, emisor, audiencia `authenticated`, vigencia, sujeto y sesión. Rechaza cuentas anónimas. Pregunta a Auth si la sesión sigue viva y busca `(emisor, sujeto)` en `cloud_identities`.
+4. Concede hasta 24 horas para esa sucursal. LocalApi guarda permisos y token de renovación en SQLite cifrada y entrega a WPF un token aleatorio de 256 bits, del que solo persiste el hash.
+5. La sesión anterior del equipo se cierra después de un acceso nuevo correcto.
+
+El token de acceso vive en memoria. El de renovación rota en cada uso y **se guarda antes de cualquier otro paso**, para que un corte no deje la sesión con un token gastado. Una sola operación de identidad se ejecuta a la vez por equipo. Se renueva cuando faltan menos de cinco minutos; comprobar permisos no rota tokens.
+
+Los permisos se comprueban al arrancar, cuando la descarga ordinaria anuncia un cambio en las personas de la sucursal y como máximo cada 15 minutos.
+
+## Sin conexión
+
+Una concesión dura como máximo **24 horas desde la última validación en línea correcta**. Una caída no la acorta ni la extiende. Vencida, se exige acceso en línea; no hay contraseña local alternativa. Las ventas pendientes permanecen y se envían con la credencial del dispositivo.
+
+Solo una respuesta **firmada por la autoridad o el proveedor** como negación cierra una sesión: token de renovación rechazado, membresía denegada o cuenta bloqueada. Una página de un proxy, un 429, un 5xx, un 4xx desconocido o un tiempo agotado se tratan como caída.
+
+**Límite de revocación.** Un equipo aislado no puede enterarse de una baja. Trabaja con sus permisos anteriores hasta que venza su concesión. Con conexión, la baja o el cambio de rol se detecta en la siguiente descarga: inmediata si hay ventas y alrededor de un minuto en reposo. El administrador central no depende de ese plazo, porque cada llamada a Cloud.Api vuelve a comprobar sesión y membresía.
+
+## Errores distinguibles
+
+Las respuestas incluyen `code`:
+
+| `code` | Significado | Qué hacer |
 |---|---|---|
-| Firebase Authentication | Cuenta, contraseña, ID token y renovación | REST y Admin SDK integrados; probado con emulador oficial |
-| Cloud.Api | Verificar identidad y consultar autorización vigente por negocio/sucursal | HTTP local de desarrollo, producción bloqueada |
-| CloudDirectory | Membresías, rol, activo, cambio obligatorio y versión | Probado con PostgreSQL 18.6 real y SQLite de desarrollo |
-| LocalApi / futuro servicio Windows | Sesión opaca local, casos de uso, persistencia y outbox | Implementado y probado en Mac |
-| SQLite cifrada | Negocio local y caché de permisos/sesión, sin contraseñas Firebase | Esquema v9, probado |
-| WPF | Presentación mediante contratos REST | Base de consulta; login pendiente |
-| PostgreSQL / almacenamiento de objetos | Datos comerciales centrales / imágenes | Sincronización de datos e [imágenes](product-images.md) probada en desarrollo. Despliegue pendiente |
+| `no_internet` | El equipo no tiene red | Seguir vendiendo con la sesión vigente |
+| `identity_unavailable` | Supabase Auth no responde o está saturado | Reintentar |
+| `authority_unavailable` | Cloud.Api no responde | Reintentar |
+| `invalid_credentials` | Correo o contraseña incorrectos | Corregir |
+| `session_expired` | Venció la concesión de 24 horas | Entrar en línea |
+| `session_revoked` | La sesión se cerró en otro lugar o localmente | Entrar en línea |
+| `account_revoked` | Sin membresía activa en esta sucursal | Acudir a un administrador |
+| `mfa_enrollment_required`, `mfa_required`, `mfa_invalid_code` | Falta registrar, enviar o corregir el segundo factor | Ver abajo |
+| `reauthentication_required` | El cambio pide un segundo factor reciente | `POST /api/auth/mfa/verify` |
+| `invalid_recovery_code` | Código de correo incorrecto o vencido | Pedir otro |
+| `access_denied` | El rol no permite la acción | — |
 
-Firebase soporta custom claims, pero guardamos la autoridad de roles en nuestra base central: el mismo UID puede pertenecer a distintos negocios con permisos diferentes. Los permisos no se deciden desde un rol enviado por WPF ni se almacenan solo en una máquina.
-
-## Login, desconexión y revocación
-
-1. WPF envía correo y contraseña al servicio local por su canal protegido (HTTP loopback solo en desarrollo).
-2. LocalApi llama a Firebase REST. Obtiene ID token y refresh token; nunca usa Admin SDK en el equipo POS.
-3. La autoridad verifica el ID token con Admin SDK, revocación y estado de la cuenta. Consulta membresía activa para negocio/sucursal y emite una concesión de hasta 24 horas.
-4. LocalApi valida alcance, UID, versión y fechas; cachea el perfil y renovación en SQLite cifrada. Entrega a WPF un token local aleatorio de 256 bits. Solo su hash se persiste.
-5. La cuenta anterior de ese terminal se cierra **después** del login nuevo exitoso. Un fallo de conexión no destruye la sesión anterior.
-6. Las peticiones de negocio consultan sesión, caducidad y rol local en servidor. No hacen viajes a la nube para cada venta.
-7. Un trabajador cada minuto renueva la identidad y consulta nuevamente la autoridad. Solo una aprobación online extiende la concesión. Una respuesta de identidad revocada o membresía denegada cierra la sesión. Una caída de proveedor/red conserva únicamente el plazo ya otorgado.
-
-Login, cambio de cuenta, administración y cambio de contraseña requieren red. Cerrar sesión funciona offline. Una sesión vencida exige nuevo login online; no existe contraseña local alternativa. La continuidad después de reiniciar la UI requerirá guardar su token en un almacén protegido Windows, aún pendiente.
-
-**Límite de revocación:** un equipo desconectado no puede recibir una baja ni cambio de rol inmediatamente. Puede operar con permisos anteriores hasta que caduque su concesión, como máximo 24 horas desde la última validación. Con conexión se intenta comprobar cada minuto, sin promesa de plazo exacto ante fallos. El valor actual no es una política de operación indefinida.
-
-No se implementó todavía bloqueo por inactividad humana ni detección resistente de manipulación del reloj. La seguridad local depende también del usuario estándar, permisos Windows y protección del sistema.
+`GET /api/sync/status` añade en `errorCode`: `device_revoked`, `sync_rejected`, `integrity_error` y `enrollment_pending`.
 
 ## Administración
 
-Cada administrador activo puede asignar [límites de descuento por cajero](sale-adjustments.md) con control de versión y auditoría central. La concesión de sesión incluye el límite de la sucursal y permite aplicarlo durante la operación sin conexión.
+Roles: Admin (operación y gestión), Cashier (consulta y venta), Viewer (consulta). Una persona puede tener roles distintos en varias sucursales. Cada administrador puede fijar el [límite de descuento de cada cajero](sale-adjustments.md).
 
-Roles: Admin (operación y gestión), Cashier (consulta y venta) y Viewer (consulta). La autoridad vuelve a leer permisos administrativos; la caché local no basta para crear cuentas o subir roles.
+- **Primer propietario.** Comando del servidor con `pos_owner`, una sola vez por sucursal. No existe por HTTP y nunca adopta una cuenta ya existente.
+- **Altas.** Diario persistente por `OperationId` antes de llamar al proveedor. Si se pierde la respuesta, el reintento reconoce la cuenta por un sujeto determinista y completa la membresía una sola vez, tras comprobar de nuevo al administrador. El diario no guarda contraseñas. Un correo que ya pertenece a otra cuenta se rechaza.
+- **Último administrador.** No se puede degradar ni desactivar, tampoco con dos solicitudes simultáneas.
+- **Cambios sensibles.** Usuarios, límites, contraseñas, segundo factor y dispositivos exigen un código TOTP de los últimos 15 minutos.
+- **Restablecer contraseña.** Pone una temporal y obliga a cambiarla. Se bloquea si la persona pertenece a otra sucursal, para que un administrador no se apropie de una identidad compartida.
+- **Desactivar o cambiar rol** aumenta la versión de la membresía y queda auditado.
 
-- Primer propietario: CLI del servidor fuera de HTTP. No hay endpoint público de bootstrap.
-- Nuevos usuarios: Firebase Auth más membresía central, con contraseña temporal y cambio obligatorio.
-- Cambiar rol o desactivar incrementa la versión de membresía. Se impide quitar el último Admin activo.
-- Cambio de contraseña propia: reautenticación Firebase reciente, cambio en proveedor y revocación.
-- Reset por Admin: no devuelve contraseñas anteriores. Se bloquea si el UID ya pertenece a varias sucursales/negocios para evitar que un administrador se apropie de una identidad compartida.
-- Una cuenta Firebase ya existente no se sobrescribe al darla de alta. El flujo de invitación para vincularla a otra sucursal queda pendiente.
+## Segundo factor y recuperación
 
-El alta Firebase y la escritura PostgreSQL son dos sistemas distintos. La migración 003 añade un diario persistente con OperationId y UID por negocio/sucursal/operación: reanuda una identidad creada aunque se pierda la respuesta y vuelve a comprobar al Admin antes de conceder membresía. El diario no guarda contraseñas. La auditoría central registra altas, cambios de rol/estado y operaciones de contraseña. El flujo de invitación para cuentas existentes sigue pendiente. Ver [estado del backend](backend-readiness.md).
+`POST /api/auth/mfa/enroll` con correo y contraseña devuelve el secreto y su URI, una sola vez y solo si la cuenta no tiene ya un factor. El siguiente login con `mfaCode` lo confirma. Quien pierde su aplicación pide a **otro** administrador `reset-mfa`; nadie puede retirárselo a sí mismo.
 
-El modo antiguo de cuentas locales queda reservado a pruebas: exige `Identity__Mode=LocalDevelopment` y `Identity__AllowLegacyLocalForTests=true`. Sus CLI de administración requieren además `AGROPECUARIA_ALLOW_LEGACY_LOCAL_TESTS=true`. No se utiliza como fallback ni es la política de la aplicación nueva.
+`POST /api/auth/recovery` responde siempre 202, exista o no la cuenta. Envía un código de 8 dígitos, válido 15 minutos. `recovery/confirm` recibe correo, código, contraseña nueva y, si la cuenta tiene segundo factor, `mfaCode` en la misma petición: el código de correo se gasta aunque falte el otro. La recuperación cierra todas las sesiones de la persona.
 
-## Equipo perdido, restauración y enrolamiento
+## Primer uso y equipos nuevos
 
-Usuarios y roles deben vivir en Firebase y la base de autoridad **desplegados y respaldados**. El emulador actual guarda solamente datos ficticios en esta Mac y no protege frente a perderla. El script exporta el emulador al detenerlo normalmente; no equivale a nube.
+`Security.Cli enroll` autentica en línea, descubre las sucursales autorizadas y asigna un `DeviceId` nuevo antes de crear la base local. No toca una base existente ni guarda la contraseña. El registro comercial es un paso posterior y separado, con credencial propia del dispositivo ([ADR 004](database-sync.md)).
 
-En una instalación nueva, `Security.Cli enroll` autentica online y descubre sucursales autorizadas. Asigna TenantId/StoreId y un nuevo DeviceId antes de crear la base local; no toca una base existente ni persiste la contraseña usada. Después del login, `/api/admin/sync/enroll` registra el dispositivo comercial con aprobación online de Admin y secreto aleatorio independiente. La clave de dispositivo se guarda cifrada localmente; PostgreSQL conserva solo su hash. El servidor permite revocación y una sola autoridad de escritura por sucursal.
+El modo de cuentas locales existe solo para pruebas automatizadas y exige dos opciones explícitas. No es un respaldo del login.
 
-Las pruebas de identidad recuperan usuario/rol. Las pruebas PostgreSQL + Firebase recuperan además catálogo, precios y ventas estructuradas después de registrar la réplica, por páginas con cursor persistente. El login por sí solo no activa esta descarga. Las imágenes y los datos nunca enviados siguen dependiendo del backup y su recuperación. No sincronizar archivos SQLite activos mediante carpetas compartidas.
+## Límites conocidos
 
-## Emulador reproducible
-
-Requisitos: .NET 10 y Node soportado por Firebase CLI. Herramienta fijada `firebase-tools 15.34.2`; la dependencia superstatic declara Node 20/22/24. En esta Mac se verificó con Node 26.5 aunque npm avisa sobre ese rango; para un entorno repetible se recomienda Node 24 compatible con ambas. No se cambió Node del sistema.
-
-```bash
-bash scripts/cloud-dev.sh install
-bash scripts/cloud-dev.sh firebase
-```
-
-Mantener el segundo proceso activo y, desde otra terminal:
-
-```bash
-bash scripts/cloud-dev.sh test
-```
-
-Proyecto exclusivo `demo-agropecuaria-cm`, Auth en `127.0.0.1:9099`, UI desactivada. No se llama a un proyecto real ni se requiere login Firebase CLI. Las pruebas crean instancias temporales con correos aleatorios, prueban HTTP real, cortan la autoridad y verifican ventas offline, recuperación de cuenta, cambio de contraseña, roles y aislamiento.
-
-La validación del SDK en modo emulador admite tokens sin firma únicamente para pruebas. Cloud.Api restringe la variable de emulador a loopback/proyecto demo y mantiene bloqueo de producción. No copiar esa configuración a un despliegue real.
-
-## Migración de identidad
-
-La autoridad actual usa Firebase en el laboratorio de regresión. El destino de [ADR 005](cloud-supabase.md) requiere Supabase Auth y una identidad interna estable. Mantener las pruebas de acceso, revocación, reintentos y permisos hasta reemplazar el emulador y sus adaptadores. El POS no recibe credenciales administrativas ni conexión PostgreSQL.
-
-## Datos comerciales e imágenes
-
-Mantener SQLite como autoridad local de una tienda; subir eventos de negocio por outbox hacia una API cloud con inbox y transacción PostgreSQL. Descargar cambios con versiones y cursor persistente. No aplicar "el último gana" al inventario ni borrar pendientes en fallos.
-
-`tools/Agropecuaria.SyncReceiver.Dev` se conserva como receptor aislado de pruebas y no debe publicarse. Con `Sync:Mode=Cloud`, la outbox usa Cloud.Api/PostgreSQL, credenciales revocables de dispositivo y descarga transaccional por cursor. Los eventos soportados y las limitaciones de restauración están en ADR 004.
-
-Para imágenes usar almacenamiento de objetos y guardar referencias/metadatos en la base. No guardar Base64 en filas ni eventos. Dimensionar costes con GB, tamaño/cantidad de imágenes, tráfico, retención y volumen de operaciones; porcentajes de datos no bastan.
+- El registro inicial del segundo factor confía en quien conozca la contraseña temporal. Entregarla por un canal seguro y registrar el factor de inmediato.
+- Un código TOTP puede repetirse durante unos 90 segundos y Supabase Auth no bloquea por cuenta; hay límites por IP y 20 intentos por minuto en la API local.
+- Reutilizar un token de renovación gastado se detecta después de 10 segundos, pero con el formato actual de Supabase Auth no invalida por sí solo el token vigente.
+- Invitar a alguien que ya tiene cuenta en otro negocio no está implementado. El modelo lo admite.
+- Sin bloqueo por inactividad ni protección frente a manipulación del reloj por un administrador de Windows.
+- Falta un remitente SMTP propio, necesario antes de usar cuentas reales.

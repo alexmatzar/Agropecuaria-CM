@@ -1,6 +1,6 @@
 # ADR 004 — SQLite, PostgreSQL, conversión y sincronización
 
-Fecha: 2026-11-01. Implementado y probado localmente. PostgreSQL 18.6 real en Docker, SQLite cifrada y Firebase Auth Emulator. Sin proyecto Firebase real, despliegue cloud ni habilitación de Production.
+Fecha: 2026-11-01. Actualizado el 24 de diciembre de 2026 con [Supabase local](supabase-local.md): PostgreSQL 17.12, Auth y Storage reales en Docker. Sin proyecto remoto, despliegue ni habilitación de Production.
 
 ## Qué cambia en la base
 
@@ -48,7 +48,7 @@ erDiagram
     sessions ||--o| cloud_sessions : valida
 ```
 
-Las 25 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas Firebase no descargan contraseñas ni hashes de contraseña.
+Las 25 tablas excluyen tablas internas de SQLite. Los operadores locales son caché de perfiles/permisos; las cuentas centrales no descargan contraseñas ni hashes de contraseña. `operators.firebase_uid` es un nombre histórico: contiene el [principal interno](supabase-migration.md#identificadores).
 
 Peso: millonésimas de libra. Libra = 1,000,000; onza = 62,500; arroba comercial GT = 25,000,000; quintal GT = 100,000,000. Conteo: piezas enteras. Dinero: centavos GTQ, sin punto flotante. El redondeo de ventas nuevas es explícito por línea; la migración rechaza precios antiguos con fracciones de centavo.
 
@@ -100,7 +100,9 @@ DDL revisable en [001_identity.sql](../src/Agropecuaria.Cloud.Infrastructure/Mig
 
 La migración [003_account_provisioning.sql](../src/Agropecuaria.Cloud.Infrastructure/Migrations/003_account_provisioning.sql) añade el diario de alta de cuentas y auditoría central, sin modificar las versiones aplicadas anteriores.
 
-Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepción serializan modificaciones de una sucursal mediante un lock de su fila, sin bloquear todos los negocios en una misma cola. Las pruebas verifican aislamiento y concurrencia contra PostgreSQL real. El despliegue futuro debe separar el rol que aplica DDL del rol limitado de ejecución, configurar TLS, respaldos/PITR y observabilidad.
+La migración [009_isolation.sql](../src/Agropecuaria.Cloud.Infrastructure/Migrations/009_isolation.sql) añade la seguridad por fila, los permisos de `pos_app` y el vínculo `(emisor, sujeto) → principal`. Las migraciones se aplican con `--migrate` y `pos_owner`; el arranque ordinario solo comprueba que estén completas.
+
+Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepción serializan modificaciones de una sucursal mediante un lock de su fila, sin bloquear todos los negocios en una misma cola. Las pruebas verifican aislamiento y concurrencia contra PostgreSQL real. Un despliegue debe configurar además TLS, respaldos/PITR y observabilidad.
 
 ## Protocolo de sincronización
 
@@ -115,6 +117,18 @@ Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepci
 Se admiten ProductRegistered, InventoryRecorded, CashOpened, SalePaid, CashCounted, CashMoved, CashClosed, SaleVoided, SaleReturned y LegacyRecordArchived. SaleCompleted se reserva para el historial anterior a caja. El precio, nombre, cantidad y total de las ventas se concilian contra el catálogo precedente. No se usan snapshots sumados ni “el último gana” para inventario.
 
 Los eventos nuevos conservan el hash de la solicitud para recuperar su resultado idempotente. Eventos anteriores sin ese hash conservan su efecto e identificador, pero un reintento de comando restaurado requiere conciliación y responde conflicto, en vez de volver a vender.
+
+### Cuándo se comunica
+
+- **Al confirmar un cambio** el commit despierta al trabajador; no espera al siguiente ciclo.
+- **En reposo** hace una sola consulta autenticada cada 60 a 66 segundos. Esa misma consulta detecta la revocación del dispositivo y anuncia cambios de permisos.
+- **Con trabajo** vacía la cola y todas las páginas disponibles en un ciclo. Nunca hay dos ciclos a la vez.
+- **Ante un fallo** espera de forma exponencial con variación aleatoria, hasta alrededor de un minuto. Respeta `Retry-After`. Una venta nueva no acorta esa espera; la recuperación de la red del sistema sí, salvo que el servidor haya pedido tiempo.
+- **Si se pierde la señal** de despertar, el ciclo de reposo la suple.
+
+La renovación de identidad es independiente de este ciclo. [Mediciones](sync-performance.md).
+
+La entrega es **al menos una vez**. Los efectos no se duplican porque evento, inbox y proyección se confirman juntos.
 
 El trabajador reintenta automáticamente, con espera creciente. Un rechazo de protocolo o credencial se distingue de falta de conexión; no elimina pendientes. Si detecta revocación del dispositivo, bloquea nuevas escrituras locales.
 
@@ -190,34 +204,15 @@ Las tres bases archivadas del repositorio permanecen intactas. No se importó au
 
 ```bash
 bash scripts/check.sh
-bash scripts/postgres-dev.sh docker-start
-bash scripts/postgres-dev.sh test
+bash scripts/supabase-local.sh --test start
+bash scripts/supabase-local.sh test
 ```
 
-Con Firebase Auth Emulator activo en otra terminal:
-
-```bash
-bash scripts/cloud-dev.sh test
-bash scripts/cloud-dev.sh test-postgres
-```
-
-La suite actual incluye 100 casos portables (86 generales, 11 PostgreSQL, 2 de Firebase y 1 de integración completa) y dos pruebas DPAPI exclusivas de Windows. La primera ejecución de CI verifica el backend en Linux y otro trabajo valida Windows/WPF. Cada prueba PostgreSQL usa un esquema temporal propio y lo elimina al terminar. El resultado verificable está en GitHub Actions.
-
-Para probar manualmente los servidores, preparar claves y configuración, levantar Auth Emulator y PostgreSQL y usar:
-
-```bash
-bash scripts/cloud-dev.sh migrate-postgres
-bash scripts/cloud-dev.sh bootstrap-owner-postgres
-bash scripts/cloud-dev.sh authority-postgres
-```
-
-Mantener la autoridad en una terminal; en otra ejecutar api-cloud. Después iniciar sesión y registrar el dispositivo vía REST. No se creó una cuenta personal por defecto. El emulador es local y no protege frente a perder la Mac.
-
-En VS Code están disponibles Cloud.Api (PostgreSQL local + Firebase emulado), Backend local (Mac) y tareas de PostgreSQL/integración. El perfil Backend local activa modo Cloud; la antigua autoridad SQLite se mantiene solo para las pruebas de identidad.
+Cada prueba de base usa un esquema temporal propio y lo elimina al terminar. Las de integración arrancan Cloud.Api y LocalApi como procesos separados. Para probar a mano seguir la [guía local](supabase-local.md). GitHub Actions ejecuta el backend y la integración en Linux y otro trabajo valida Windows/WPF.
 
 ## Límites pendientes
 
-Integración de [Supabase](cloud-supabase.md) y despliegue, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, validación del bucket real, invitación de cuentas Firebase existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas Firebase ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
+Despliegue de [Supabase](cloud-supabase.md) alojado, TLS y permisos Windows, KMS/cifrado en reposo del servicio administrado, invitación de cuentas existentes, auditoría operativa completa, copias/PITR de PostgreSQL ensayadas y snapshots de restauración para historiales grandes. La auditoría central de cuentas y el diario recuperable de altas ya están implementados y probados; ver [criterios de avance](backend-readiness.md).
 
 No hay aún edición remota de catálogo, lotes, facturación, caja WPF o instalación/impresión Windows. PostgreSQL del contenedor es un entorno de desarrollo, sin promesa de alta disponibilidad o seguridad de producción.
 

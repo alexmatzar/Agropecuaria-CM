@@ -122,13 +122,14 @@ public sealed class AuthorityTokenTests
     {
         using var demo = new IdentityIntegrationTests.Demo(); await demo.BootstrapAsync();
         var owner = new Membership(demo.Identity.TenantId, demo.Identity.StoreId, Guid.Empty, "", "", "", "Admin", true, false, 1);
-        var email = $"previous-{Guid.NewGuid():N}@example.test";
-        demo.Database.Add(owner, "AbC123historicFirebaseUid", email, "Cajera", "Cashier", mustChange: false);
+        // Unique per run: the account outlives the test in the shared Auth service.
+        var email = $"previous-{Guid.NewGuid():N}@example.test"; var historic = "AbC123" + Guid.NewGuid().ToString("N");
+        demo.Database.Add(owner, historic, email, "Cajera", "Cashier", mustChange: false);
         demo.Database.Execute($"INSERT INTO cloud_stores VALUES('{owner.TenantId}','{Guid.Empty}')");
         demo.Database.Add(owner with { StoreId = Guid.Empty }, "historic-uid-of-a-shared-address", demo.Email, "Homónimo", "Admin", mustChange: false); // Must not inherit the owner's login.
         var (code, output) = await demo.RunCloudAsync("--link-identities"); Assert.True(code == 0, output);
         Assert.Contains("manual: 1", output); Assert.DoesNotContain(email, output);
-        Assert.Equal(1, demo.Database.Scalar<long>("SELECT count(*) FROM cloud_identities WHERE principal='AbC123historicFirebaseUid'"));
+        Assert.Equal(1, demo.Database.Scalar<long>($"SELECT count(*) FROM cloud_identities WHERE principal='{historic}'"));
         Assert.Equal(0, demo.Database.Scalar<long>("SELECT count(*) FROM cloud_identities WHERE principal='historic-uid-of-a-shared-address'"));
         Assert.Equal(0, (await demo.RunCloudAsync("--link-identities")).Code); // Repeatable.
         demo.StartAuthority(); using var till = demo.StartTerminal(); await demo.ReadyAsync(till.Http);

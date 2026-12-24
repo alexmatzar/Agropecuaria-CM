@@ -247,6 +247,9 @@ public sealed class IdentityIntegrationTests
             return (process.ExitCode, string.Join("\n", Logs[process.Id]));
         }
         public string? Provider { get; set; }
+        public string? Route { get; set; } // How terminals reach the authority, when it is not directly.
+        // The process dies without notice and starts again over the same files.
+        public Terminal Crash(Terminal terminal) { terminal.Dispose(); return StartPreparedTerminal(terminal.Workspace, commercial: true); }
         public void StartAuthority() => cloud = StartCloud();
         public async Task WaitForAuthorityAsync()
         {
@@ -326,7 +329,7 @@ public sealed class IdentityIntegrationTests
         {
             var port = Port(); var info = Info("Agropecuaria.LocalApi");
             info.Environment["AGROPECUARIA_WORKSPACE"] = terminalPath; info.Environment["AGROPECUARIA_MASTER_PASSWORD"] = Master;
-            info.Environment["Identity__AuthorityEndpoint"] = $"http://127.0.0.1:{cloudPort}/";
+            info.Environment["Identity__AuthorityEndpoint"] = Route ?? AuthorityUrl;
             info.Environment["Supabase__Url"] = identityUrl ?? TestStack.Url; info.Environment["Supabase__PublishableKey"] = TestStack.Get("PUBLISHABLE_KEY");
             info.Environment["Sync__Enabled"] = commercial ? "true" : "false";
             info.Environment["Sync__Mode"] = commercial ? "Cloud" : "Development";

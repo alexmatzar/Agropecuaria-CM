@@ -1,14 +1,35 @@
 # Seguridad — backend local e identidad central
 
-La arquitectura objetivo usa [Supabase según ADR 005](cloud-supabase.md). El laboratorio de [ADR 003](cloud-identity.md) conserva el emulador Firebase, autoridad central de permisos y sesión offline limitada. Cifrado y recuperación de datos permanecen en [ADR 002](backend-security.md); su elección anterior de contraseñas locales queda sustituida. Se conserva el bloqueo de producción en ambos hosts hasta validar despliegue, PostgreSQL, Windows y TLS.
+La nube usa [Supabase según ADR 005](cloud-supabase.md), verificada en local. [ADR 003](cloud-identity.md) define la autoridad central de permisos, el segundo factor y la sesión offline limitada. Cifrado y recuperación de datos permanecen en [ADR 002](backend-security.md); su elección anterior de contraseñas locales queda sustituida. Se conserva el bloqueo de producción en ambos hosts hasta validar despliegue, PostgreSQL, Windows y TLS.
 
 ## Barreras actuales de desarrollo
 
-El servicio escucha solo IPv4 loopback. Las rutas de negocio requieren sesión de operador y política de autorización; `/health` y login son las únicas rutas públicas. No se habilita CORS ni acceso LAN. Las rutas SQL usan parámetros. Las cantidades y los precios se validan antes de escribir; se comprueba stock en la misma operación de actualización. Los secretos y datos locales están excluidos de Git.
+El servicio escucha solo IPv4 loopback. Las rutas de negocio requieren sesión de operador y política de autorización; `/health`, login, registro del segundo factor y recuperación son las únicas rutas públicas; las de credenciales comparten un límite de 20 intentos por minuto. No se habilita CORS ni acceso LAN. Las rutas SQL usan parámetros. Las cantidades y los precios se validan antes de escribir; se comprueba stock en la misma operación de actualización. Los secretos y datos locales están excluidos de Git.
 
 HTTP loopback es exclusivamente de desarrollo. Las sesiones identifican operadores, caducan y son revocables; una baja remota durante desconexión solo se observa al revalidar o vencer el plazo offline (máximo 24 horas desde la última validación). Login y gestión de usuarios requieren conexión. El host rechaza Production mientras faltan TLS, identidad/ACL e instalador validados. WindowsServices permite alojar el proceso, pero no constituye un despliegue protegido ya terminado.
 
-La replicación comercial usa una credencial diferente por dispositivo, guardada dentro de SQLite cifrada y como hash en PostgreSQL. El servidor verifica alcance y estado en cada operación; una sola autoridad escribe por sucursal. Registro/reemplazo requieren Admin online y quedan auditados. Un error de revocación conocido suspende escrituras; un equipo offline conserva pendientes hasta reconectar y no puede recibir una revocación instantánea. Ver [ADR 004](database-sync.md).
+La replicación comercial usa una credencial diferente por dispositivo, guardada dentro de SQLite cifrada y como hash en PostgreSQL. El servidor verifica alcance y estado en cada operación; una sola autoridad escribe por sucursal. El equipo solo se considera revocado si lo afirma la autoridad con su propia marca: un 401 o 403 de un proxy es una caída y no detiene las ventas. Registro/reemplazo requieren Admin online y quedan auditados. Un error de revocación conocido suspende escrituras; un equipo offline conserva pendientes hasta reconectar y no puede recibir una revocación instantánea. Ver [ADR 004](database-sync.md).
+
+## Aislamiento entre negocios
+
+Cuatro barreras independientes. La primera es suficiente en operación normal; las demás limitan el daño si falla.
+
+1. **Alcance derivado.** Negocio y sucursal salen de la membresía o de la credencial del dispositivo. Los de la ruta o del JSON se contrastan, nunca autorizan.
+2. **Consultas con alcance.** Claves primarias, foráneas y filtros incluyen negocio y sucursal.
+3. **Seguridad por fila.** La [migración 009](../src/Agropecuaria.Cloud.Infrastructure/Migrations/009_isolation.sql) la activa en todas las tablas del esquema. `pos_app` no es dueño y no puede omitirla; `pos_owner` sí, y por eso nunca atiende solicitudes. Cada transacción fija su alcance con `set_config(…, true)`; sin alcance no se lee ni escribe ninguna fila, y el valor desaparece con el commit o el rollback, también con conexiones reutilizadas.
+4. **Privilegio mínimo.** El esquema `pos` no es accesible para los roles públicos de Supabase.
+
+| Credencial | Puede | Dónde vive |
+|---|---|---|
+| `pos_owner` | Migraciones, primer propietario y vínculo de identidades | Solo durante esos comandos |
+| `pos_app` | Leer y escribir filas bajo RLS. Sin DDL, propiedad ni `BYPASSRLS` | Cloud.Api |
+| Clave secreta de Supabase | Administrar cuentas y objetos | Cloud.Api |
+| Clave publicable | Iniciar sesión | Equipos de caja |
+| Secreto de dispositivo | Enviar y recibir eventos de su sucursal | SQLite cifrada; hash en PostgreSQL |
+
+La clave secreta de Supabase **omite RLS** en Auth y Storage. Por eso Cloud.Api comprueba siempre el alcance antes de tocar una cuenta o un objeto.
+
+Los registros no contienen contraseñas, tokens, códigos ni claves; una prueba de integración revisa la salida completa de los procesos y la auditoría buscando esos valores.
 
 ## Diseño de producción
 
@@ -27,6 +48,6 @@ El código compilado no es secreto inexpugnable. Un administrador de la máquina
 
 ## Decisiones que faltan antes de usar datos reales
 
-Validar en Windows DPAPI bajo la identidad real del servicio y ACL; aprovisionar TLS; revisar recuperación operativa y custodia de material; validar región de Supabase y objetivos de recuperación; validar hardware. La variante elegida es SQLite3 Multiple Ciphers con su distribución mantenida por el proyecto. Ninguna credencial del Firebase antiguo se importa a esta base.
+Validar en Windows DPAPI bajo la identidad real del servicio y ACL; aprovisionar TLS; revisar recuperación operativa y custodia de material; validar región de Supabase y objetivos de recuperación; validar hardware. La variante elegida es SQLite3 Multiple Ciphers con su distribución mantenida por el proyecto. Ninguna credencial del sistema antiguo se importa a esta base.
 
 Las distribuciones oficiales .NET de SQLCipher tienen condiciones comerciales. Los bundles públicos `e_sqlcipher` son de terceros y no cuentan con soporte de Zetetic; se evita integrarlos automáticamente como si fueran la opción oficial. [Proveedor SQLCipher](https://www.zetetic.net/sqlcipher/sqlcipher-for-dotnet/).

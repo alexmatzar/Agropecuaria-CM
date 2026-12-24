@@ -19,13 +19,13 @@ flowchart LR
     S --> N[API de nube autenticada]
     N --> P[(PostgreSQL / membresías, inbox y negocio)]
     N -->|Eventos y cursor| S
-    A -->|Login y renovación| F
+    A -->|Login, MFA y renovación| F
     A -->|Autorización| N
     N --> F[Supabase Auth]
     N --> G[Supabase Storage privado]
 ```
 
-El diagrama muestra el destino definido en [ADR 005](cloud-supabase.md). El laboratorio aún usa el emulador Firebase y objetos locales. Ver [presupuesto](cloud-budget.md).
+Es la arquitectura de [ADR 005](cloud-supabase.md), integrada y probada con [Supabase local](supabase-local.md). Ver [presupuesto](cloud-budget.md).
 
 Monolito modular local y otro despliegue modular de nube. Cloud.Api implementa identidad central y recepción/descarga comercial contra PostgreSQL, comprobadas localmente; no hay nube desplegada. No se requieren microservicios, Kafka, Kubernetes ni infraestructura de mensajería para la primera tienda. REST define el límite entre procesos; las capas internas usan llamadas y puertos .NET. Ver [ADR 004](database-sync.md).
 
@@ -38,13 +38,13 @@ La transacción del caso de uso está implementada por el adaptador de persisten
 1. WPF crea y conserva un identificador de operación. El servicio valida unidades y consulta precios locales autorizados.
 2. Una transacción SQLite inmediata verifica existencias, descuenta stock, inserta venta, líneas, cobro en el turno del cajero, movimientos, resultado idempotente y evento outbox.
 3. El commit local confirma la venta. Impresión será una operación posterior reintentable, nunca un motivo para repetir el cobro o el descuento.
-4. El trabajador consulta la outbox en orden de secuencia y envía eventos versionados al receptor.
+4. El commit despierta al trabajador, que envía la outbox en orden de secuencia con eventos versionados. En reposo hace una consulta por minuto. Ver [rendimiento](sync-performance.md).
 5. El receptor valida identidad, guarda un inbox de deduplicación y confirma el `EventId` solo después de persistir.
 6. El cliente marca el evento enviado solo al recibir el identificador correcto. Si el receptor guardó el evento pero la confirmación se perdió, se reenvía y el receptor devuelve el mismo acuse sin duplicar.
 
 La entrega es al menos una vez con consumidores idempotentes, no una promesa de transporte exactamente una vez. [Referencia: patrón outbox de Microsoft](https://learn.microsoft.com/en-us/power-platform/architecture/reference-architectures/transactional-outbox-pattern).
 
-Los reintentos tienen espera exponencial con variación aleatoria y un tope de 60 segundos. Fallos de autenticación/protocolo se muestran como `AttentionRequired`; no se confunden con falta de internet ni se descartan eventos. Una entrada incompatible bloquea las siguientes para preservar orden; soporte deberá resolverla. La outbox no se purga todavía.
+Los reintentos tienen espera exponencial con variación aleatoria y un tope cercano a 60 segundos, salvo que el servidor pida más con `Retry-After`. Fallos de autenticación/protocolo se muestran como `AttentionRequired`; no se confunden con falta de internet ni se descartan eventos. Una entrada incompatible bloquea las siguientes para preservar orden; soporte deberá resolverla. La outbox no se purga todavía.
 
 ## Autoridad y conflictos
 
@@ -82,6 +82,6 @@ La PC de reemplazo usa su propia clave y requiere autorización explícita de Ad
 
 ## Estado verificable
 
-Implementados: proyectos separados, API local, SQLite v9 cifrada, [fotos WebP deduplicadas](product-images.md), identidad central con Firebase emulado, permisos por negocio/sucursal, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, [turnos de caja, cobros y arqueos](cash.md), [descuentos y ajustes de ventas](sale-adjustments.md), outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
+Implementados: proyectos separados, API local, SQLite v9 cifrada, [fotos WebP deduplicadas](product-images.md), identidad central con Supabase Auth y segundo factor administrativo, permisos por negocio/sucursal con [seguridad por fila](security.md#aislamiento-entre-negocios), objetos en Supabase Storage privado, dispositivos revocables, auditoría local/de dispositivos, entrada inicial, compras y ajustes, [turnos de caja, cobros y arqueos](cash.md), [descuentos y ajustes de ventas](sale-adjustments.md), outbox, reintentos, PostgreSQL real en pruebas, proyecciones transaccionales, feed y restauración, conversor de legado, cliente y base WPF. Cifrado/recuperación en [ADR 002](backend-security.md), identidad en [ADR 003](cloud-identity.md) y persistencia/sync en [ADR 004](database-sync.md).
 
-El aprovisionamiento de cuentas ya tiene diario recuperable y auditoría central mediante la migración 003. Quedan pendientes los adaptadores de Supabase Auth y Storage, despliegue PostgreSQL administrado, invitación de cuentas existentes, auditoría operativa completa, pantalla de login/administración WPF, migración del negocio real, impuestos, pantallas de caja, impresoras, firma del instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).
+El aprovisionamiento de cuentas tiene diario recuperable y auditoría central. Quedan pendientes el despliegue de una nube real, invitación de cuentas existentes, auditoría operativa completa, pantalla de login/administración WPF, migración del negocio real, impuestos, pantallas de caja, impresoras, firma del instalador y aceptación en Windows limpio. El receptor de tools sigue siendo exclusivamente de pruebas y no debe publicarse como nube. Ver [criterios de avance](backend-readiness.md).

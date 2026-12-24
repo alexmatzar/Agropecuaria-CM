@@ -192,6 +192,8 @@ public sealed class PostgresReplicationTests : IDisposable
     {
         var actor = Actor(Register()); var data = Events();
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => cloud.Accept(actor, data[0]))));
+        Assert.Throws<OperationConflict>(() => cloud.Accept(actor, data[2])); // Arrived before its predecessor.
+        Assert.Equal(1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
         cloud.Accept(actor, data[1]); cloud.Accept(actor, data[2]); cloud.Accept(actor, data[2]);
         Assert.Equal(3, database.Scalar<long>("SELECT COUNT(*) FROM cloud_events"));
         Assert.Equal(1, database.Scalar<long>("SELECT COUNT(*) FROM cloud_sales"));

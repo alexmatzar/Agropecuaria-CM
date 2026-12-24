@@ -175,7 +175,7 @@ function render() {
     return '<tr><td>'+fmt(r.n,0)+'</td>'+parts.map(v=>'<td>'+usd(v)+'</td>').join("")+'<td class="total">'+usd(r.total)+'<div class="stack" aria-hidden="true">'+parts.map(v=>'<i style="width:'+100*v/r.total+'%"></i>').join("")+'</div></td><td>'+usd(r.total/r.n)+'</td></tr>';
   }).join("");
   const estimates = ["current","target"].map(traffic=>estimate({...a,traffic},tiers[3]));
-  get("difference").textContent="Con 1,000 negocios, el sondeo actual supone "+fmt(estimates[0].idle/1e6,1)+" millones de consultas de reposo al mes y un costo total de "+usd(estimates[0].total)+". El objetivo baja a "+fmt(estimates[1].idle/1e6,1)+" millones y "+usd(estimates[1].total)+", manteniendo los servidores elegidos.";
+  get("difference").textContent="Con 1,000 negocios, el sondeo anterior supone "+fmt(estimates[0].idle/1e6,1)+" millones de consultas de reposo al mes y un costo total de "+usd(estimates[0].total)+". El objetivo baja a "+fmt(estimates[1].idle/1e6,1)+" millones y "+usd(estimates[1].total)+", manteniendo los servidores elegidos.";
   document.querySelector("#load tbody").innerHTML=rows.map(r=>"<tr>"+[fmt(r.n,0),fmt(r.tickets,0),fmt(r.database),fmt(r.disk,0),fmt(r.pictures),fmt(r.traffic),r.db,r.units+" × $"+r.unitCost].map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("");
   const warnings=rows.filter(r=>r.disk>r.recommendedGB).map(r=>fmt(r.n,0));
   get("warning").textContent=warnings.length ? "Revisar tamaño de cómputo en los escenarios de "+warnings.join(" y ")+" negocios. El disco previsto supera la recomendación del proveedor. El precio mostrado mantiene el cómputo inicial." : "";

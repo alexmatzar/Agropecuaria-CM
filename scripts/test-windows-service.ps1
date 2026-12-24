@@ -24,7 +24,7 @@ try {
     $service=Get-CimInstance Win32_Service -Filter "Name='Agropecuaria.LocalApi'"
     if ($service.StartName -ne 'NT SERVICE\Agropecuaria.LocalApi' -or $service.State -ne 'Running') { throw 'Identidad de servicio incorrecta.' }
     $health=Invoke-RestMethod 'https://127.0.0.1:5187/health'
-    if($health.IdentityConfigured -or $health.Environment -ne 'Staging') { throw 'No debe configurar Firebase ni habilitar Production.' }
+    if($health.IdentityConfigured -or $health.Environment -ne 'Staging') { throw 'No debe configurar Supabase ni habilitar Production.' }
     try { Invoke-RestMethod 'https://127.0.0.1:5187/api/products'; throw 'API sin autorizacion' } catch { if([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
     try { Invoke-RestMethod 'http://127.0.0.1:5187/health' -TimeoutSec 3; throw 'HTTP permitido' } catch { if($_.Exception.Message -eq 'HTTP permitido') { throw } }
     try { Invoke-RestMethod 'https://127.0.0.1:5187/health' -Headers @{Origin='https://example.invalid'}; throw 'Origen web permitido.' } catch { if([int]$_.Exception.Response.StatusCode -ne 403) { throw } }

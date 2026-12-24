@@ -15,7 +15,8 @@ project="agropecuaria-cm-$kind"
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 compose() { docker compose --project-name "$project" --env-file "$STATE/stack.env" --file tools/supabase/compose.yaml "$@"; }
 initialized() { [[ -f "$STATE/stack.env" ]] || fail "Entorno $kind sin inicializar. Ejecuta: bash scripts/supabase-local.sh${kind/dev/} init"; }
-load() { initialized; set -a; . "$STATE/stack.env"; set +a; }
+# Variables para un proceso .NET: authority, terminal u owner (init.mjs). Nunca se exporta stack.env completo.
+process_env() { initialized; local name; set -a; for name in "$@"; do . "$STATE/$name.env"; done; set +a; export ASPNETCORE_ENVIRONMENT=Development; }
 # Nunca operar sobre contenedores o volúmenes homónimos de otra copia del repositorio.
 owned() {
   local id
@@ -27,18 +28,7 @@ owned() {
   done
 }
 psql_admin() { compose exec -T db psql --no-psqlrc --quiet --username postgres --dbname postgres "$@"; }
-# Variables para los procesos .NET. pos_owner solo se entrega a la migración.
-runtime_env() {
-  export Supabase__Url="http://127.0.0.1:$API_PORT/"
-  export Supabase__PublishableKey="$PUBLISHABLE_KEY"
-  export Supabase__SecretKey="$SECRET_KEY"
-  export ConnectionStrings__Cloud="Host=127.0.0.1;Port=$DB_PORT;Database=postgres;Username=pos_app;Password=$POS_APP_PASSWORD;Search Path=pos;SSL Mode=Disable"
-}
-migrate() {
-  load
-  ConnectionStrings__CloudMigrations="Host=127.0.0.1;Port=$DB_PORT;Database=postgres;Username=pos_owner;Password=$POS_OWNER_PASSWORD;Search Path=pos;SSL Mode=Disable" \
-    ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Agropecuaria.Cloud.Api -- --migrate
-}
+build() { NUGET_HTTP_CACHE_PATH="$PWD/.cache/nuget-http" dotnet build Agropecuaria.slnx --verbosity quiet; }
 
 case "$command" in
   init)
@@ -51,7 +41,7 @@ case "$command" in
     [[ -f "$STATE/stack.env" ]] || [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]] \
       || fail "Hay volúmenes de $project sin sus secretos. No se generan credenciales nuevas ni se reemplazan datos."
     node tools/supabase/init.mjs "$STATE" "$kind" "$base"
-    owned; load
+    owned; . "$STATE/stack.env"
     compose up --detach --wait --wait-timeout 180 --quiet-pull
     { printf "\\\\set owner_password '%s'\n\\\\set app_password '%s'\n" "$POS_OWNER_PASSWORD" "$POS_APP_PASSWORD"; cat tools/supabase/pos-roles.sql
       # Solo las pruebas crean esquemas temporales propios.
@@ -68,16 +58,33 @@ case "$command" in
   stop) initialized; owned; compose stop ;;
   status) initialized; owned; compose ps --all --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}' ;;
   logs) initialized; owned; compose logs --tail 100 "$@" ;;
-  psql) initialized; owned; compose exec db psql --username postgres --dbname postgres "$@" ;;
-  migrate) migrate ;;
+  psql)
+    initialized; owned; tty=(); [[ -t 0 ]] || tty=(-T)
+    compose exec ${tty[@]+"${tty[@]}"} db psql --username postgres --dbname postgres "$@"
+    ;;
+  migrate|bootstrap-owner|link-identities)
+    process_env authority owner
+    dotnet run --project src/Agropecuaria.Cloud.Api -- "--$command"
+    ;;
+  seed|measure)
+    owned; process_env terminal authority owner; build
+    dotnet src/Agropecuaria.Cloud.Api/bin/Debug/net10.0/Agropecuaria.Cloud.Api.dll --migrate
+    node tools/supabase/demo.mjs "$command" "$STATE" "$@"
+    ;;
+  test)
+    # Siempre contra el entorno desechable. Cada prueba usa un esquema temporal propio; las clases corren en paralelo.
+    [[ "$kind" == test ]] || exec bash scripts/supabase-local.sh --test test "$@"
+    initialized; owned; build
+    dotnet test tests/Agropecuaria.Tests --no-build --filter "${1:-Category=Supabase}"
+    ;;
   reset-test)
     [[ "$kind" == test ]] || fail 'reset-test solo existe para el entorno desechable: bash scripts/supabase-local.sh --test reset-test'
     initialized; owned; compose down --volumes
     printf '%s\n' 'Entorno de pruebas eliminado. El de desarrollo no se tocó.'
     ;;
   exec)
-    # Ejecuta un proceso con la configuración de ejecución (sin pos_owner), sin escribir secretos en disco.
-    load; runtime_env; exec "$@"
+    # Ejecuta un proceso con la configuración del servidor central, sin pos_owner.
+    process_env authority; exec "$@"
     ;;
-  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|exec <comando>|reset-test (solo --test)' ;;
+  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|bootstrap-owner|link-identities|seed [ventas]|measure [ventas]|exec <comando>|test [filtro]|reset-test (solo --test)' ;;
 esac

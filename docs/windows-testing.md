@@ -6,7 +6,7 @@ La v2 conserva backend y WPF en un repositorio. La v1 WinUI queda en main y en l
 
 Desde la publicación preliminar de GitHub, descargar el ZIP windows-x64-preview, extraer TODA la carpeta y abrir Abrir-vista-previa.cmd.
 
-El paquete es autocontenido: incluye .NET para Windows x64. No requiere Visual Studio, VS Code, SDK, Firebase, PostgreSQL o certificados. No instala servicios ni toca bases del cliente.
+El paquete es autocontenido: incluye .NET para Windows x64. No requiere Visual Studio, VS Code, SDK, Docker, PostgreSQL o certificados. No instala servicios ni toca bases del cliente.
 
 La ventana es WPF real, con una tabla de inventario y estado. La vista previa usa datos ficticios y no realiza solicitudes HTTP. No es la UI WinUI anterior completa: aún faltan navegación, login, caja y administración visual. El indicador visible distingue este modo de una aplicación conectada.
 
@@ -30,12 +30,12 @@ Elegir el SDK x64 para una PC Intel/AMD x64. Preferir Windows 11 actualizado. En
 ## Pruebas del backend en esa PC
 
 ~~~powershell
-dotnet test tests/Agropecuaria.Tests --filter "Category!=FirebaseEmulator&Category!=PostgreSQL&Category!=CloudIntegration"
+dotnet test tests/Agropecuaria.Tests --filter "Category!=Supabase"
 ~~~
 
 Estas pruebas crean instalaciones temporales con datos ficticios. Comprueban SQLite cifrada, operaciones, HTTP y recuperación. La prueba DPAPI se ejecuta solo en Windows; no demuestra todavía el funcionamiento bajo la identidad futura del servicio.
 
-PostgreSQL/Firebase y la integración de sincronización se prueban en el trabajo Linux de GitHub Actions. El trabajo Windows comprueba backend, WPF, DPAPI, publicación autocontenida y render real de la ventana. El PNG producido es una captura del árbol visual de WPF en Windows, no una maqueta dibujada en Mac.
+Supabase local y la integración de sincronización se prueban en el trabajo Linux de GitHub Actions. El trabajo Windows comprueba backend, WPF, DPAPI, publicación autocontenida y render real de la ventana. El PNG producido es una captura del árbol visual de WPF en Windows, no una maqueta dibujada en Mac.
 
 ## Aplicación conectada y servicio final
 

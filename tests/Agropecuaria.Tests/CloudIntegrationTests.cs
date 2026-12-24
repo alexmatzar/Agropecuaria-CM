@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Agropecuaria.Application;
 using Agropecuaria.Contracts;
 using Xunit;
 
@@ -40,6 +41,7 @@ public sealed class CloudIntegrationTests
         await AutomaticallySynchronized(http);
         await ImagesReady(http);
         Assert.Equal(1, demo.Database.Scalar<long>("SELECT count(DISTINCT hash) FROM cloud_product_images"));
+        Assert.Equal(1, await StoredObjects(demo.Identity));
         using var replica = demo.StartTerminal(commercial: true);
         await demo.ReadyAsync(replica.Http);
         await demo.LoginOwnerAsync(replica.Http);
@@ -53,6 +55,19 @@ public sealed class CloudIntegrationTests
         await Synchronized(replica.Http);
         Assert.Equal(HttpStatusCode.NotFound, (await replica.Http.GetAsync($"api/products/{ids[0]}/image")).StatusCode);
         Assert.Equal(original, await replica.Http.GetByteArrayAsync($"api/products/{ids[1]}/image"));
+    }
+
+    private static async Task<long> StoredObjects(InstallationIdentity store)
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(TestStack.Url) }; http.DefaultRequestHeaders.Add("apikey", TestStack.Get("SECRET_KEY"));
+        long count = 0; var root = $"images/v1/{store.TenantId:N}/{store.StoreId:N}/";
+        foreach (var folder in await List(root)) count += (await List(root + folder + "/")).Count;
+        return count;
+        async Task<List<string>> List(string prefix)
+        {
+            using var response = await http.PostAsJsonAsync("storage/v1/object/list/product-images", new { prefix, limit = 100 }); response.EnsureSuccessStatusCode();
+            return [.. (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).EnumerateArray().Select(o => o.GetProperty("name").GetString()!)];
+        }
     }
 
     private static async Task ImagesReady(HttpClient http)
@@ -277,7 +292,7 @@ public sealed class CloudIntegrationTests
         }
         Assert.Fail("Sincronización no completada: " + status?.State + "/" + status?.ErrorCode);
     }
-    private static async Task AutomaticallySynchronized(HttpClient http)
+    internal static async Task AutomaticallySynchronized(HttpClient http)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (DateTime.UtcNow < deadline)

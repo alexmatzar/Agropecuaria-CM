@@ -117,7 +117,7 @@ bash scripts/security.sh recover /ruta/respaldo/recovery-envelope.json /ruta/med
 
 Este comando recupera únicamente el sobre de claves. En una PC nueva usar la herramienta de importación sobre una instalación vacía. Mantener intacta la instalación original.
 
-Solo para las pruebas legacy de cuentas locales, la herramienta **exige material de recuperación** y `AGROPECUARIA_ALLOW_LEGACY_LOCAL_TESTS=true`. No restablece contraseñas Firebase. Con `AGROPECUARIA_ADMIN_USERNAME` y `AGROPECUARIA_ADMIN_PASSWORD` suministrados de forma segura:
+Solo para las pruebas legacy de cuentas locales, la herramienta **exige material de recuperación** y `AGROPECUARIA_ALLOW_LEGACY_LOCAL_TESTS=true`. No restablece contraseñas de cuentas centrales. Con `AGROPECUARIA_ADMIN_USERNAME` y `AGROPECUARIA_ADMIN_PASSWORD` suministrados de forma segura:
 
 ```bash
 bash scripts/security.sh recover-admin /ruta/medio-separado/recuperacion.key

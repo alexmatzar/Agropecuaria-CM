@@ -6,9 +6,6 @@
 .cache/
 .artifacts/
 **/node_modules/
-**/firebase-debug.log
-**/ui-debug.log
-**/database-debug.log
 TestResults/
 *.db
 *.db-shm

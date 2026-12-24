@@ -1,6 +1,6 @@
 # Recuperación de caja en otra PC
 
-Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para vender. Solo datos ficticios. El servicio de Windows usa Staging. El ensayo completo usa PostgreSQL y Firebase Auth Emulator en desarrollo. Se debe validar la recuperación de identidad, PostgreSQL y archivos con [Supabase](cloud-supabase.md).
+Alcance de pruebas de v2 para una sucursal con un único equipo autorizado para vender. Solo datos ficticios. El servicio de Windows usa Staging. El ensayo completo usa [Supabase local](supabase-local.md) con Auth, PostgreSQL y Storage. Falta ensayar la recuperación de la propia nube: identidades, base y archivos son tres copias distintas y la de PostgreSQL no incluye Storage.
 
 ## Qué se puede recuperar
 
@@ -80,7 +80,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Conservar la copia y revisar el destino' }
 Start-Service Agropecuaria.LocalApi
 ```
 
-Mientras falten la autoridad HTTPS y Supabase reales, Windows permite probar el servicio, la generación y verificación del respaldo. No apunta al emulador. La activación completa se ensaya en desarrollo.
+Mientras falten una autoridad y un Supabase con HTTPS, Windows permite probar el servicio, la generación y verificación del respaldo. La activación completa se ensaya en desarrollo.
 
 ### Comandos de desarrollo en Mac
 
@@ -104,4 +104,4 @@ bash scripts/security.sh stage-restore /Volumes/RespaldoPOS/copia-nueva /Volumes
 
 ## Pruebas repetibles
 
-`bash scripts/check.sh` cubre SQLite y la compilación. `bash scripts/postgres-dev.sh test` usa PostgreSQL de prueba. Con PostgreSQL y Auth Emulator disponibles, `bash scripts/cloud-dev.sh test-postgres` simula perder el proceso original, importar en otro directorio mediante CLI y activar por HTTP. El ensayo del MSI en un Windows desechable exige que el servicio genere una copia y que su clave externa la verifique. Registrar tiempo de restauración y antigüedad de la copia exterior en simulacros con volúmenes representativos antes de operar con datos reales.
+`bash scripts/check.sh` cubre SQLite y la compilación. `bash scripts/supabase-local.sh test` simula perder el proceso original, importar en otro directorio mediante CLI y activar por HTTP. El ensayo del MSI en un Windows desechable exige que el servicio genere una copia y que su clave externa la verifique. Registrar tiempo de restauración y antigüedad de la copia exterior en simulacros con volúmenes representativos antes de operar con datos reales.

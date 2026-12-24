@@ -34,7 +34,7 @@ Set-PrivateDirectory (Join-Path $root '.data/security') 'ReadAndExecute'
 Set-PrivateDirectory $updates ''
 Assert-BackendService
 $pin = New-BackendCertificate
-$settings = @{Installation=@{TenantId=$TenantId;StoreId=$StoreId;DeviceId=[Guid]::NewGuid();Currency='GTQ'};LocalApi=@{Port=5187;CertificateThumbprint=$pin};Sync=@{Enabled=$false;Mode='Cloud'};Identity=@{Mode='Firebase'}}
+$settings = @{Installation=@{TenantId=$TenantId;StoreId=$StoreId;DeviceId=[Guid]::NewGuid();Currency='GTQ'};LocalApi=@{Port=5187;CertificateThumbprint=$pin};Sync=@{Enabled=$false;Mode='Cloud'};Identity=@{Mode='Supabase'}}
 Write-AtomicText $config ($settings | ConvertTo-Json -Depth 5)
 & $cli provision-service --windows-service
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear una base cifrada nueva.' }
@@ -46,7 +46,7 @@ try {
     Wait-BackendHealth 'LocalReady'
     Test-BackendHandshake $pin
     Register-BackendRenewal
-    Write-Output 'Servicio Staging disponible por HTTPS local. Firebase y sincronizacion siguen sin configurar.'
+    Write-Output 'Servicio Staging disponible por HTTPS local. Supabase y sincronizacion siguen sin configurar.'
 } catch {
     Stop-Service $name -ErrorAction SilentlyContinue
     Set-Service $name -StartupType Manual

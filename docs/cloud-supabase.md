@@ -8,14 +8,14 @@
 
 | Componente | Estado de la rama v2 | Destino |
 |---|---|---|
-| WPF → servicio Windows | Cliente HTTP y pantallas parciales, TLS y servicio ensayados en Staging | Mantener WPF sin acceso a SQLite ni secretos de nube |
+| WPF → servicio Windows | Cliente HTTP y pantallas parciales, TLS y servicio ensayados en Staging | WPF sin acceso a SQLite ni secretos de nube |
 | SQLite cifrada | Ventas, caja, permisos temporales, outbox y restauración | Mantener el contrato y los IDs de negocio, tienda, operación y evento |
-| Identidad | Firebase Auth Emulator y diario recuperable | Supabase Auth, vínculo de identidad verificable, MFA administrativo |
-| Autoridad REST | Cloud.Api en Development y PostgreSQL local, migraciones 001–008 | API .NET sin estado detrás de HTTPS y Supabase Postgres con esquema privado |
-| WebP | Objetos de prueba y adaptador Google simulado | Bucket privado de Supabase Storage y copia independiente |
+| Identidad | **Integrada en local.** Supabase Auth, vínculo `(emisor, sujeto)`, TOTP administrativo, recuperación por correo | Proyecto alojado, SMTP propio e invitaciones |
+| Autoridad REST | **Integrada en local.** Esquema privado `pos`, RLS, `pos_owner` y `pos_app`, migraciones 001–009 | API .NET sin estado detrás de HTTPS y TLS verificado hacia PostgreSQL |
+| WebP | **Integrado en local.** Bucket privado de Supabase Storage | Copia independiente y limpieza de huérfanos |
 | Reportes e IA | Pendientes de desarrollo | Reportes locales y consolidados. Asistente de lectura con datos agregados |
 
-**Esta arquitectura requiere migrar los adaptadores y probarlos.** La compilación actual no inicia sesión contra Supabase. Se mantienen los dobles de prueba históricos hasta tener paridad. No configurar Firebase real, mezclar emisores en una instalación ni activar `Production`. Desarrollar y medir con datos ficticios.
+**Los adaptadores están migrados y probados contra [Supabase local](supabase-local.md).** Firebase y Google Cloud se retiraron ([migración](supabase-migration.md)). No existe un proyecto remoto. No activar `Production`. Desarrollar y medir con datos ficticios. Las secciones siguientes describen el objetivo completo; la secuencia final indica qué falta.
 
 ## Arquitectura de referencia
 
@@ -65,7 +65,7 @@ Un proyecto compartido por entorno y región de datos. Cada sucursal pertenece a
 1. Un solo escritor de inventario por sucursal. La venta, cobro, detalle, movimientos, idempotencia y outbox se confirman en una transacción local. Impresión, nube, fotos, IA e informes trabajan fuera de esa transacción.
 2. El servicio usa una credencial revocable por dispositivo, distinta de la sesión humana. La API verifica la autoridad, secuencia, esquema y hash. Persiste el evento y sus proyecciones antes del acuse. Repetir el mismo evento y contenido devuelve el acuse original. Un mismo ID con contenido diferente exige conciliación. Ante caída se conserva el orden y se reintenta con espera y variación aleatoria.
 3. El pull confirma la página con su cursor y el inbox en una transacción SQLite. La restauración bloquea ventas hasta conciliar. Ante revocación del dispositivo suspender escrituras y conservar pendientes. Si una autoridad restaurada tiene un cursor menor, congelar el avance de esa tienda y reconciliar contra copias y eventos locales, incluidos los ya acusados. No reiniciar el cursor por conveniencia.
-4. **Cambio de rendimiento pendiente.** Sustituir las dos llamadas en reposo por una consulta autenticada de cambios aproximadamente cada minuto con desfase aleatorio. Despertar al trabajador al confirmar la outbox y al recuperar conexión. Revisar la cola local periódicamente por si se pierde una señal. Drenar páginas seguidas cuando haya trabajo, conservar la comprobación de dispositivo en cada escritura y separar la revalidación de usuarios. Probar detección de revocación y demora del indicador de conexión. Objetivo de detección en reposo de aproximadamente un minuto, nunca prometer revocación instantánea offline.
+4. **Sondeo reducido, implementado.** Una consulta autenticada por minuto en reposo, envío inmediato al confirmar, páginas drenadas en un ciclo y espera ante fallos que respeta al servidor. [Reglas](database-sync.md#cuándo-se-comunica) y [mediciones](sync-performance.md). La detección de una revocación en reposo tarda alrededor de un minuto; nunca prometer revocación instantánea offline.
 5. Guardar solo referencias en SQL y eventos. El bucket [privado](https://supabase.com/docs/guides/storage/security/access-control) usa claves generadas por el servidor por negocio, sucursal y SHA-256 del WebP, hasta 160 KiB. Comprobar referencia activa, pertenencia, longitud, tipo, decodificación y hash antes de aceptar. [Crear sin sobrescribir](https://supabase.com/docs/guides/storage/uploads/standard-uploads), y ante duplicado comprobar los bytes existentes antes del acuse. Un error de autorización o red no prueba ausencia. Mantener descarga y reintentos independientes de ventas. Una clave secreta de servidor puede omitir RLS, así que se exige validar el alcance en Cloud.Api y probar accesos cruzados. Conservar objetos huérfanos hasta conciliar copias y referencias.
 
 ## Reportes e IA en el piloto
@@ -84,9 +84,13 @@ API sin estado, índices por negocio/tienda/cursor y límites de concurrencia in
 
 ## Secuencia de implementación sin contratar
 
-1. Preparar [Supabase local](https://supabase.com/docs/guides/local-development) en Docker, aislado y reproducible, con Auth, Postgres, Storage y correo de prueba. Comprobar las migraciones en un esquema desechable. Verificar que un cliente con clave publicable no puede enumerar tablas ni objetos.
-2. Generalizar `IFirebaseSignIn` y `FirebaseCredentials`. Sustituir `FirebaseSignIn`, `FirebaseAuthenticationHandler`, `FirebaseAccountProvider`, bootstrap, cambio y recuperación de contraseñas. Preservar los identificadores comerciales. Cambiar los campos acoplados al UID de Firebase en contratos y SQLite mediante versionado y migración aditiva. Invalidar sesiones del proveedor anterior en el corte.
-3. El diario actual reserva un UID determinista. Supabase devuelve un sujeto propio. Reservar el principal interno y `OperationId`, asociar el intento con metadatos administrativos verificables y vincular el sujeto devuelto de manera única. Si se perdió la respuesta, reconciliar el alta comprobando esa asociación. Un correo coincidente exige invitación verificada. Nunca cambiar contraseñas al reintentar. Revalidar al administrador antes del commit. No importar credenciales del sistema antiguo.
-4. Reemplazar `GoogleImageObjects` detrás de `IImageObjects`, probar duplicados, concurrencia, pérdida del acuse, acceso cruzado y restauración de archivos. Optimizar el sondeo, medir bytes reales y registrar indicadores técnicos.
-5. Exigir paridad en integración con dos negocios, varias sucursales, dos administradores, permisos por cajero, renovación simultánea, sesión vencida, caída y revocación, ventas pendientes y restauración en otra PC. Retirar adaptadores, paquetes, emulador Firebase y configuración histórica del instalador y CI tras pasar las pruebas de reemplazo.
-6. Validar reportes, IA aislada y pruebas Windows. Antes de cualquier piloto remoto se requiere autorización independiente para crear el proyecto, definir la región, custodia de claves, correo, alojamiento y controles de gasto. Mantener el bloqueo de producción hasta validar esos controles.
+| Paso | Estado |
+|---|---|
+| 1. Supabase local aislado y reproducible | Hecho. [Guía](supabase-local.md) |
+| 2. Identidad neutral al proveedor y adaptadores de Auth | Hecho |
+| 3. Alta recuperable y vínculo de identidades sin adoptar por correo | Hecho |
+| 4. Storage detrás de `IImageObjects` y sondeo optimizado | Hecho. [Mediciones](sync-performance.md) |
+| 5. Paridad con dos negocios y retiro de Firebase y Google | Hecho en local. [Auditoría](audits/sprint-01.md) |
+| 6. Reportes, asistente de IA aislado y pruebas en Windows | Pendiente |
+
+Antes de cualquier piloto remoto se requiere autorización independiente para crear el proyecto y definir región, custodia de claves, correo, alojamiento de la API y controles de gasto. Verificar entonces lo que el entorno local no demuestra: TLS con comprobación de host, Supavisor en modo sesión, límites y remitente de correo, rotación de claves con el [procedimiento del proveedor](https://supabase.com/docs/guides/auth/signing-keys) (clave en espera, cambio y retiro después de vencer los tokens), copias de base, archivos e identidades, y rendimiento. Mantener el bloqueo de producción hasta validar esos controles.

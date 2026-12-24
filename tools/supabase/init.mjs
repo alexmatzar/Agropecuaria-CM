@@ -41,3 +41,13 @@ const template = readFileSync(join(import.meta.dirname, 'kong.yml'), 'utf8');
 const gateway = join(state, 'kong.yml');
 writeFileSync(gateway, template.replace(/@(\w+)@/g, (_, name) => values[name]));
 chmodSync(gateway, 0o644);
+
+// Configuración de cada proceso .NET, también para VS Code. El equipo de caja no recibe claves administrativas
+// y el servidor no recibe pos_owner, reservado a migraciones y altas de negocio.
+const url = `http://127.0.0.1:${values.API_PORT}/`;
+const database = (user, password) => `Host=127.0.0.1;Port=${values.DB_PORT};Database=postgres;Username=${user};Password=${password};Search Path=pos;SSL Mode=Disable`;
+for (const [name, entries] of Object.entries({
+  terminal: { Supabase__Url: url, Supabase__PublishableKey: values.PUBLISHABLE_KEY, Identity__AuthorityEndpoint: 'http://127.0.0.1:5189/' },
+  authority: { Supabase__Url: url, Supabase__SecretKey: values.SECRET_KEY, ConnectionStrings__Cloud: database('pos_app', values.POS_APP_PASSWORD) },
+  owner: { ConnectionStrings__CloudMigrations: database('pos_owner', values.POS_OWNER_PASSWORD) },
+})) writeFileSync(join(state, `${name}.env`), Object.entries(entries).map(([key, value]) => `${key}="${value}"\n`).join(''), { mode: 0o600 });
