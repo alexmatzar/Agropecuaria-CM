@@ -69,6 +69,8 @@ try {
     $msi=Join-Path $env:RUNNER_TEMP 'agro-next.msi'
     Write-Output 'MSI + cuenta virtual + HTTPS confiable + 401 + ACL + SQLite + respaldo + recuperacion + reinicio: OK'
 } catch {
+    # Uninstalling below may fail too and would hide this error.
+    Write-Output "Fallo original: $($_.Exception.Message)"
     Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -in @('.NET Runtime','Agropecuaria.LocalApi','Application Error') } | Select-Object -First 10 TimeCreated,ProviderName,Message | Format-List | Out-Host
     throw

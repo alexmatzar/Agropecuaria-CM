@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 . (Join-Path $PSScriptRoot 'windows-runtime.ps1')
 $env:NUGET_HTTP_CACHE_PATH = Join-Path (Get-Location) ".cache/nuget-http"
-$destination = [IO.Path]::GetFullPath($Output)
+$destination = [IO.Path]::GetFullPath($Output, $PWD.Path)
 if (Test-Path $destination) { throw "El destino ya existe; use una carpeta nueva." }
 New-Item -ItemType Directory -Path $destination | Out-Null
 foreach ($item in @(
