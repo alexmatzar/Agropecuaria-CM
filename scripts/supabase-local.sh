@@ -12,7 +12,8 @@ command="${1:-help}"
 export WORKSPACE="$PWD"
 export STATE="$PWD/.data/supabase/$kind"
 project="agropecuaria-cm-$kind"
-[[ "$kind" == dev ]] && base="${AGRO_SUPABASE_PORT_BASE:-56420}" || base="${AGRO_SUPABASE_TEST_PORT_BASE:-56430}"
+# Por debajo de 32768: el sistema reparte los puertos superiores a conexiones salientes y puede ocupar uno.
+[[ "$kind" == dev ]] && base="${AGRO_SUPABASE_PORT_BASE:-26420}" || base="${AGRO_SUPABASE_TEST_PORT_BASE:-26430}"
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 compose() { docker compose --project-name "$project" --env-file "$STATE/stack.env" --file tools/supabase/compose.yaml "$@"; }

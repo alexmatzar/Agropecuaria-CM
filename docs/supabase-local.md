@@ -7,11 +7,11 @@ Auth, PostgreSQL, Storage y correo de prueba en Docker, sin cuentas, proyectos r
 | | Desarrollo | Pruebas |
 |---|---|---|
 | Comandos | `bash scripts/supabase-local.sh …` | `bash scripts/supabase-local.sh --test …` |
-| API · PostgreSQL · correo | 56421 · 56422 · 56424 | 56431 · 56432 · 56434 |
+| API · PostgreSQL · correo | 26421 · 26422 · 26424 | 26431 · 26432 · 26434 |
 | Volúmenes Docker | `agropecuaria-cm-dev_*`, persistentes | `agropecuaria-cm-test_*`, desechables |
 | Borrado | No hay comando. Es deliberado | `--test reset-test` |
 
-Los puertos se cambian antes del primer `init` con `AGRO_SUPABASE_PORT_BASE` o `AGRO_SUPABASE_TEST_PORT_BASE`. Los secretos son aleatorios, se crean una sola vez en `.data/supabase/<entorno>/` con permisos de usuario y nunca se imprimen ni se versionan. Los contenedores y volúmenes llevan la ruta de esta carpeta como etiqueta: el script se niega a operar sobre los de otra copia del repositorio, y a generar secretos nuevos si encuentra volúmenes sin los suyos.
+Los puertos se fijan en el primer `init` y no cambian después: un entorno creado antes del 24 de diciembre de 2026 conserva los suyos, 5642x o 5643x. `status` muestra los que usa. Para elegir otros, definir `AGRO_SUPABASE_PORT_BASE` o `AGRO_SUPABASE_TEST_PORT_BASE` antes de crearlo, por debajo de 32768 para que el sistema no los ocupe con conexiones salientes. Los secretos son aleatorios, se crean una sola vez en `.data/supabase/<entorno>/` con permisos de usuario y nunca se imprimen ni se versionan. Los contenedores y volúmenes llevan la ruta de esta carpeta como etiqueta: el script se niega a operar sobre los de otra copia del repositorio, y a generar secretos nuevos si encuentra volúmenes sin los suyos.
 
 ## Preparar desde cero
 
@@ -37,7 +37,7 @@ bash scripts/supabase-local.sh migrate
 | `reset-admin-mfa` | Retira el segundo factor del [único administrador](cloud-identity.md#segundo-factor-y-recuperación). Más cómodo con `cloud-dev.sh reset-admin-mfa` |
 | `exec <comando>` | Ejecuta un proceso con la configuración de Cloud.Api |
 
-El correo de recuperación llega a Mailpit, `http://127.0.0.1:56424`. No sale de la Mac.
+El correo de recuperación llega a Mailpit, en la dirección que imprime `start`. No sale de la Mac.
 
 ## Crear datos y abrir las API
 
