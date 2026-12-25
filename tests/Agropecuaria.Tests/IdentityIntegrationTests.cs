@@ -220,7 +220,8 @@ public sealed class IdentityIntegrationTests
     internal static async Task<LoginResult> Login(HttpClient client, string email, string password, string? code = null)
     {
         client.DefaultRequestHeaders.Authorization = null;
-        using var response = await client.PostAsJsonAsync("api/auth/login", new LoginRequest(email, password, code)); response.EnsureSuccessStatusCode();
+        using var response = await client.PostAsJsonAsync("api/auth/login", new LoginRequest(email, password, code));
+        Assert.True(response.IsSuccessStatusCode, (int)response.StatusCode + " " + await response.Content.ReadAsStringAsync());
         var login = (await response.Content.ReadFromJsonAsync<LoginResult>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken); return login;
     }
@@ -259,11 +260,12 @@ public sealed class IdentityIntegrationTests
             using var response = await client.PostAsJsonAsync("api/auth/mfa/enroll", new LoginRequest(email, password)); response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<MfaEnrollment>())!.Secret;
         }
-        public async Task BootstrapAsync()
-        { var (code, output) = await RunCloudAsync("--bootstrap-owner"); Assert.True(code == 0, output); }
-        public async Task<(int Code, string Output)> RunCloudAsync(string command)
+        // Another store or another business of the same authority has its own scope and its own owner.
+        public async Task BootstrapAsync(InstallationIdentity? place = null, string? email = null)
+        { var (code, output) = await RunCloudAsync("--bootstrap-owner", place, email); Assert.True(code == 0, output); }
+        public async Task<(int Code, string Output)> RunCloudAsync(string command, InstallationIdentity? place = null, string? email = null)
         {
-            using var process = StartCloud(command);
+            using var process = StartCloud(command, place, email);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException) { Assert.Fail(command + " timeout: " + string.Join("\n", Logs[process.Id])); }
@@ -282,7 +284,7 @@ public sealed class IdentityIntegrationTests
             await ReadyAsync(client);
         }
         public void StopAuthority() { if (cloud != null) { Stop(cloud); cloud.Dispose(); cloud = null; } }
-        private Process StartCloud(string? argument = null)
+        private Process StartCloud(string? argument = null, InstallationIdentity? place = null, string? email = null)
         {
             var info = Info("Agropecuaria.Cloud.Api");
             info.Environment["Supabase__Url"] = Provider ?? TestStack.Url;
@@ -290,16 +292,16 @@ public sealed class IdentityIntegrationTests
             info.Environment["ConnectionStrings__Cloud"] = Database.ConnectionString;
             if (argument != null) info.Environment["ConnectionStrings__CloudMigrations"] = Database.OwnerConnectionString;
             info.Environment["Cloud__Port"] = cloudPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            info.Environment["Bootstrap__TenantId"] = identity.TenantId.ToString(); info.Environment["Bootstrap__StoreId"] = identity.StoreId.ToString();
-            info.Environment["Bootstrap__Email"] = Email; info.Environment["AGROPECUARIA_CLOUD_OWNER_PASSWORD"] = Password;
+            info.Environment["Bootstrap__TenantId"] = (place ?? identity).TenantId.ToString(); info.Environment["Bootstrap__StoreId"] = (place ?? identity).StoreId.ToString();
+            info.Environment["Bootstrap__Email"] = email ?? Email; info.Environment["AGROPECUARIA_CLOUD_OWNER_PASSWORD"] = Password;
             if (argument != null) info.ArgumentList.Add(argument);
             return Start(info);
         }
-        private string PrepareTerminal(Guid? store = null)
+        private string PrepareTerminal(Guid? store = null, Guid? tenant = null)
         {
             var terminalPath = Path.Combine(path, Guid.NewGuid().ToString("N"));
             var data = Path.Combine(terminalPath, ".data"); Directory.CreateDirectory(data);
-            var scope = identity with { StoreId = store ?? identity.StoreId, DeviceId = Guid.NewGuid() };
+            var scope = identity with { TenantId = tenant ?? identity.TenantId, StoreId = store ?? identity.StoreId, DeviceId = Guid.NewGuid() };
             File.WriteAllText(Path.Combine(data, "development.json"), JsonSerializer.Serialize(new
             { Installation = scope, Sync = new { Enabled = false } }));
             var key = KeyVault.Create(Path.Combine(data, "security", "keyring.json"), Path.Combine(terminalPath, "recovery.key"), Master);
@@ -308,7 +310,7 @@ public sealed class IdentityIntegrationTests
         }
         public string AllLogs() { lock (started) return string.Join('\n', started.SelectMany(id => Logs[id])); }
         private readonly List<int> started = [];
-        public Terminal StartTerminal(Guid? store = null, bool commercial = false, string? identityUrl = null) => StartPreparedTerminal(PrepareTerminal(store), commercial, identityUrl);
+        public Terminal StartTerminal(Guid? store = null, bool commercial = false, string? identityUrl = null, Guid? tenant = null) => StartPreparedTerminal(PrepareTerminal(store, tenant), commercial, identityUrl);
         public async Task<Terminal> RestoreNewTerminalAsync(string sourcePath)
         {
             var destination = PrepareTerminal();

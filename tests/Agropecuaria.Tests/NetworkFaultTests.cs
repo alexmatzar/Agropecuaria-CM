@@ -67,9 +67,9 @@ public sealed class NetworkFaultTests
         return (till, product.ProductId, shift.OperationId);
     }
 
-    private enum Fault { LoseReply, TooMany, ServerError, Proxy, Silence }
+    internal enum Fault { LoseReply, TooMany, ServerError, Proxy, Silence }
     // Breaks the next event delivery in the chosen way and forwards everything else.
-    private sealed class FaultyNetwork : IDisposable
+    internal sealed class FaultyNetwork : IDisposable
     {
         private readonly HttpListener listener = new();
         private readonly HttpClient upstream = new(new HttpClientHandler { AllowAutoRedirect = false });
@@ -77,6 +77,7 @@ public sealed class NetworkFaultTests
         private readonly Lock gate = new();
         private Fault? next;
         public string Url { get; } = $"http://127.0.0.1:{IdentityIntegrationTests.Demo.Port()}/";
+        public volatile bool Down; // The connection of this store is cut. The authority is well.
         public Fault? Next { get { lock (gate) return next; } set { lock (gate) next = value; } }
         public FaultyNetwork(string target)
         {
@@ -85,6 +86,7 @@ public sealed class NetworkFaultTests
         }
         private async Task Handle(HttpListenerContext context)
         {
+            if (Down) { context.Response.Abort(); return; }
             Fault? fault = null;
             if (context.Request.RawUrl!.EndsWith("/events", StringComparison.Ordinal)) lock (gate) (fault, next) = (next, null);
             if (fault is null or Fault.LoseReply)

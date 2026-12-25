@@ -29,12 +29,15 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
     private static async Task<bool> FromAuthority(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.StatusCode == HttpStatusCode.Unauthorized) return response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Device");
-        return await Text(response, "code", ct) == "access_denied";
+        return (await Problem(response, ct))("code") == "access_denied";
     }
-    private static async Task<string?> Text(HttpResponseMessage response, string name, CancellationToken ct)
+    // The body can be read only once. An intermediary may answer with something that is not JSON, and then there is no code.
+    private static async Task<Func<string, string?>> Problem(HttpResponseMessage response, CancellationToken ct)
     {
-        try { return (await response.Content.ReadFromJsonAsync<JsonElement>(ct)).TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null; }
-        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { return null; }
+        JsonElement body = default;
+        try { body = await response.Content.ReadFromJsonAsync<JsonElement>(ct); }
+        catch (Exception ex) when (CloudHttp.Unreadable(ex)) { }
+        return name => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
     private const string Unavailable = "La nube de datos no está disponible.";
     private static DeliveryOutcome Outcome(HttpStatusCode status) => status switch
@@ -54,9 +57,9 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
             if (outcome != DeliveryOutcome.Accepted)
             {
                 // An authority of an earlier version sends no code: the event stays pending, as before.
-                var code = await Text(response, "code", ct);
-                var review = outcome == DeliveryOutcome.Rejected ? await Text(response, "review", ct) : null;
-                return review == null ? new(outcome, code) : new(DeliveryOutcome.Held, await Text(response, "reason", ct) is { } reason && review != ReviewStates.Waiting ? reason : code, review);
+                var problem = await Problem(response, ct);
+                var review = outcome == DeliveryOutcome.Rejected ? problem("review") : null;
+                return review == null ? new(outcome, problem("code")) : new(DeliveryOutcome.Held, review != ReviewStates.Waiting ? problem("reason") ?? problem("code") : problem("code"), review);
             }
             var ack = await response.Content.ReadFromJsonAsync<SyncAcknowledgement>(ct);
             return ack?.EventId == envelope.EventId ? new(DeliveryOutcome.Accepted, Review: ack.Review) : new(DeliveryOutcome.Rejected);
@@ -71,7 +74,7 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
             using var response = await Send(HttpMethod.Get, $"changes?after={after}&limit=50", null, ct);
             switch (Outcome(response.StatusCode))
             {
-                case DeliveryOutcome.Unauthorized: throw new CloudIdentityRejected(await Text(response, "code", ct) ?? CloudIdentityRejected.Revoked);
+                case DeliveryOutcome.Unauthorized: throw new CloudIdentityRejected((await Problem(response, ct))("code") ?? CloudIdentityRejected.Revoked);
                 case DeliveryOutcome.Rejected: throw new ReplicationRejected();
             }
             return await response.Content.ReadFromJsonAsync<CloudChangePage>(ct) ?? throw new ReplicationRejected();
