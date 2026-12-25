@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Npgsql;
 
 namespace Agropecuaria.Tests;
 
@@ -32,6 +33,14 @@ internal static class TestIdentity
             return Regex.Match(mail.GetProperty("Text").GetString() + mail.GetProperty("HTML").GetString(), @"\b\d{8}\b").Value;
         }
         throw new TimeoutException("No llegó el correo de recuperación.");
+    }
+
+    // Moves the last message of an account to the past, instead of waiting for the provider's clock.
+    public static void Backdate(string email, TimeSpan age)
+    {
+        using var db = new NpgsqlConnection($"Host=127.0.0.1;Port={TestStack.Get("DB_PORT")};Database=postgres;Username=supabase_auth_admin;Password={TestStack.Get("POSTGRES_PASSWORD")};SSL Mode=Disable;Pooling=false"); db.Open();
+        using var command = new NpgsqlCommand("UPDATE auth.users SET recovery_sent_at=recovery_sent_at-@age WHERE email=@email", db);
+        command.Parameters.AddWithValue("age", age); command.Parameters.AddWithValue("email", email); if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("Cuenta de prueba sin correo enviado.");
     }
 
     public static string Token(object claims, ECDsa? key = null, string? kid = null, string alg = "ES256")

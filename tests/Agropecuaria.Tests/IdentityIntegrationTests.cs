@@ -82,7 +82,7 @@ public sealed class IdentityIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await cashier.Http.GetAsync("api/products")).StatusCode);
     }
 
-    private static async Task<(HttpStatusCode Status, string? Code)> Post(HttpClient http, string path, object? body)
+    internal static async Task<(HttpStatusCode Status, string? Code)> Post(HttpClient http, string path, object? body)
     {
         using var response = body == null ? await http.PostAsync(path, null) : await http.PostAsJsonAsync(path, body);
         var text = await response.Content.ReadAsStringAsync();
@@ -258,7 +258,13 @@ public sealed class IdentityIntegrationTests
         public static async Task<string> EnrollAsync(HttpClient client, string email, string password)
         {
             using var response = await client.PostAsJsonAsync("api/auth/mfa/enroll", new LoginRequest(email, password)); response.EnsureSuccessStatusCode();
-            return (await response.Content.ReadFromJsonAsync<MfaEnrollment>())!.Secret;
+            var secret = (await response.Content.ReadFromJsonAsync<MfaEnrollment>())!.Secret;
+            // Password and authenticator are not enough the first time: the mailbox confirms this authenticator once.
+            Assert.Equal((HttpStatusCode.Forbidden, "email_verification_required"), await Post(client, "api/auth/login", new LoginRequest(email, password, TestIdentity.Totp(secret))));
+            Assert.Equal((HttpStatusCode.Accepted, null), await Post(client, "api/auth/recovery", new RecoveryRequest(email)));
+            Assert.Equal((HttpStatusCode.OK, null), await Post(client, "api/auth/login", new LoginRequest(email, password, TestIdentity.Totp(secret), await TestIdentity.RecoveryCode(email))));
+            TestIdentity.Backdate(email, TimeSpan.FromMinutes(2)); // The provider sends one message a minute to each account.
+            return secret;
         }
         // Another store or another business of the same authority has its own scope and its own owner.
         public async Task BootstrapAsync(InstallationIdentity? place = null, string? email = null)

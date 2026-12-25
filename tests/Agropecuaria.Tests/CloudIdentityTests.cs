@@ -280,6 +280,8 @@ public sealed class CloudIdentityTests : IDisposable
         public Task<MfaEnrollment> EnrollMfaAsync(string access, CancellationToken ct) => Task.FromResult(new MfaEnrollment("SECRET", "otpauth://totp/x"));
         public Task SignOutAsync(string access, CancellationToken ct) { Interlocked.Increment(ref SignOuts); return Task.CompletedTask; }
         public Task RequestRecoveryAsync(string email, CancellationToken ct) => Task.CompletedTask;
+        public Task<IdentityTokens> VerifyEmailAsync(string email, string code, CancellationToken ct) =>
+            code == "87654321" ? Task.FromResult(Tokens()) : throw new CloudIdentityRejected(CloudIdentityRejected.WrongRecoveryCode);
         public Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct) => Task.CompletedTask;
     }
     private sealed class FakeAuthority(CloudGrant grant) : ICloudAuthority

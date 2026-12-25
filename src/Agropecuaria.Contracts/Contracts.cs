@@ -20,7 +20,8 @@ public sealed record SyncStatus(string State, long PendingCount, DateTimeOffset?
 // ReviewCount: pending here and already kept by the center. FailedCycles restarts with every healthy cycle.
 public sealed record SyncHealth(SyncStatus Status, long ReviewCount, DateTimeOffset? OldestPendingUtc, int FailedCycles);
 
-public sealed record LoginRequest(string Username, string Password, string? MfaCode = null);
+// EmailCode is needed once for each authenticator of an administrator: a known password alone never activates one.
+public sealed record LoginRequest(string Username, string Password, string? MfaCode = null, string? EmailCode = null);
 public sealed record MfaCodeRequest(string Code);
 // Shown once so the person can add it to an authenticator app. It is never stored on the terminal.
 public sealed record MfaEnrollment(string Secret, string Uri);

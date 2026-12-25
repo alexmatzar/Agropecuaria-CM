@@ -103,6 +103,22 @@ public sealed partial class CloudDirectory(Func<NpgsqlConnection> open, string i
         AccountAudit(connection, transaction, new(actor.TenantId, actor.StoreId, actor.Id, actor.Uid), required ? "PasswordChangeRequired" : "PasswordChangeRequirementCleared", targetId, null, new { });
         transaction.Commit();
     }
+    // An administrator's authenticator counts after its owner proved, in one session, access to the mailbox as well.
+    // The proof names the exact authenticators, so a new one, or one registered after a reset, needs its own.
+    public bool ConfirmFactors(Membership member, string factors, bool mailbox)
+    {
+        using var connection = open(); using var transaction = CloudScope.Store(connection, member.TenantId, member.StoreId);
+        (string, object)[] key = [("tenant", member.TenantId.ToString()), ("store", member.StoreId.ToString()), ("id", member.Id.ToString())];
+        if (factors.Length == 0) return false;
+        if (Scalar(connection, transaction, "SELECT factors FROM cloud_admin_factors WHERE tenant_id=@tenant AND store_id=@store AND operator_id=@id", key) as string == factors) return true;
+        if (!mailbox) return false;
+        Execute(connection, transaction, """
+            INSERT INTO cloud_admin_factors(tenant_id,store_id,operator_id,factors) VALUES(@tenant,@store,@id,@factors)
+            ON CONFLICT(tenant_id,store_id,operator_id) DO UPDATE SET factors=EXCLUDED.factors,confirmed_at=now()
+            """, [.. key, ("factors", factors)]);
+        AccountAudit(connection, transaction, new(member.TenantId, member.StoreId, member.Id, member.Uid), "AdminFactorConfirmed", member.Id, null, new { });
+        transaction.Commit(); return true;
+    }
     private static NpgsqlTransaction Self(NpgsqlConnection connection, string uid) =>
         CloudScope.Begin(connection, IsolationLevel.ReadCommitted, ("app.principal_id", uid));
     private static void ValidateRole(string role)

@@ -182,7 +182,7 @@ public sealed class PostgresReplicationTests : IDisposable
     {
         using var connection = database.OpenOwner(); using var app = database.Open();
         CloudSchema.Migrate(connection); CloudSchema.Verify(app);
-        Assert.Equal(10, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
+        Assert.Equal(11, database.Scalar<long>("SELECT COUNT(*) FROM cloud_schema_migrations"));
         database.Execute("UPDATE cloud_schema_migrations SET sha256='altered' WHERE version=1");
         Assert.Throws<InvalidOperationException>(() => CloudSchema.Migrate(connection));
         Assert.Throws<InvalidOperationException>(() => CloudSchema.Verify(app));

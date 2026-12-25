@@ -26,6 +26,12 @@ public sealed class CloudOperatorService(IIdentityProvider provider, ICloudAutho
             LoginResult login;
             try
             {
+                if (request.EmailCode != null)
+                {
+                    // Password, mailbox and authenticator in one session: only that combination activates a new authenticator.
+                    var mailbox = await provider.VerifyEmailAsync(request.Username, request.EmailCode, ct);
+                    EndRemotely(tokens); tokens = mailbox;
+                }
                 if (request.MfaCode != null) tokens = await provider.VerifyMfaAsync(tokens.AccessToken, request.MfaCode, ct);
                 login = cache.BeginCloudSession(await authority.AuthorizeAsync(tokens.AccessToken, Request, ct), tokens.RefreshToken);
             }

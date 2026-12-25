@@ -74,10 +74,13 @@ public sealed class SupabaseIdentity(HttpClient http, Uri? project, string publi
         catch (CloudUnavailable ex) when (ex.Code == MailLimit) { }
     }
 
+    public async Task<IdentityTokens> VerifyEmailAsync(string email, string code, CancellationToken ct) =>
+        Tokens(await Send(HttpMethod.Post, "verify", new { type = "recovery", email, token = code }, null, ct, CloudIdentityRejected.WrongRecoveryCode));
+
     public async Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct)
     {
         CloudPassword.Validate(request.NewPassword);
-        var session = Tokens(await Send(HttpMethod.Post, "verify", new { type = "recovery", email = request.Email, token = request.Code }, null, ct, CloudIdentityRejected.WrongRecoveryCode));
+        var session = await VerifyEmailAsync(request.Email, request.Code, ct);
         try
         {
             // Access to the mailbox does not replace the second factor of an administrator.

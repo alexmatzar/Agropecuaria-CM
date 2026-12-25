@@ -14,11 +14,12 @@ public sealed class StepUpRequired(string code) : Exception(code switch
 {
     Mfa => "Se requiere el código del segundo factor.",
     Enroll => "La cuenta de administrador debe registrar un segundo factor antes de entrar.",
+    Mailbox => "Confirme este autenticador una vez con el código enviado a su correo.",
     WrongCode => "El código del segundo factor no es válido o venció.",
     _ => "Confirme esta operación con un código reciente del segundo factor."
 })
 {
-    public const string Mfa = "mfa_required", Enroll = "mfa_enrollment_required", WrongCode = "mfa_invalid_code", Recent = "reauthentication_required";
+    public const string Mfa = "mfa_required", Enroll = "mfa_enrollment_required", WrongCode = "mfa_invalid_code", Mailbox = "email_verification_required", Recent = "reauthentication_required";
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     public string Code => code;
 }
@@ -54,6 +55,8 @@ public interface IIdentityProvider
     Task SignOutAsync(string accessToken, CancellationToken ct);
     Task RequestRecoveryAsync(string email, CancellationToken ct);
     Task RecoverAsync(RecoverPasswordRequest request, CancellationToken ct);
+    // Spends the code that RequestRecoveryAsync sent. The session it opens is the provider's own proof of access to the mailbox.
+    Task<IdentityTokens> VerifyEmailAsync(string email, string code, CancellationToken ct);
 }
 public interface ICloudAuthority
 {

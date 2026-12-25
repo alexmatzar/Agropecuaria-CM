@@ -465,7 +465,7 @@ public sealed class FinancialReconciliationTests : IDisposable
         var queue = shop.Store.ReadPending(10).Select(e => e.EventId).ToList();
 
         // Exactly what the released migrations 001 to 009 produce, compared with a schema created only by them.
-        shop.Database.Execute("DROP TABLE cloud_review_steps; DROP TABLE cloud_reviews; DELETE FROM cloud_schema_migrations WHERE version>9");
+        shop.Database.Execute("DROP TABLE cloud_admin_factors; DROP TABLE cloud_review_steps; DROP TABLE cloud_reviews; DELETE FROM cloud_schema_migrations WHERE version>9");
         using var reference = new PostgresFixture(migrate: false); reference.MigrateTo(9);
         const string shape = "SELECT string_agg(table_name||'.'||column_name||':'||data_type||':'||is_nullable,',' ORDER BY table_name,column_name) FROM information_schema.columns WHERE table_schema=current_schema()";
         Assert.Equal(reference.Scalar<string>(shape), shop.Database.Scalar<string>(shape));

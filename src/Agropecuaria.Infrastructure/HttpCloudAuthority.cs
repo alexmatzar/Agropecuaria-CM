@@ -68,7 +68,7 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
         {
             (HttpStatusCode.Unauthorized, _) when response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Bearer") => new CloudIdentityRejected(CloudIdentityRejected.Expired),
             (HttpStatusCode.Forbidden, "access_denied") => new AccessDenied(),
-            (HttpStatusCode.Forbidden, StepUpRequired.Mfa or StepUpRequired.Recent) => new StepUpRequired(Text("code")!),
+            (HttpStatusCode.Forbidden, StepUpRequired.Mfa or StepUpRequired.Recent or StepUpRequired.Mailbox) => new StepUpRequired(Text("code")!),
             (HttpStatusCode.Conflict, _) => new OperationConflict(Text("detail") ?? "La operación de usuarios entra en conflicto con el estado de nube.", Text("code")),
             (HttpStatusCode.BadRequest, _) => new RuleViolation(Text("detail") ?? "Solicitud de usuarios inválida.", Text("code")),
             (_, CloudUnavailable.Identity) => new CloudUnavailable("El proveedor de identidad no está disponible.", CloudHttp.RetryAfter(response), CloudUnavailable.Identity),

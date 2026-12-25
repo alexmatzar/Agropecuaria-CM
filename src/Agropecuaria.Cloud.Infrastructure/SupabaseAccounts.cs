@@ -47,13 +47,14 @@ public sealed class SupabaseAccounts(SupabaseClient supabase) : ICloudAccountPro
     }
 
     // A valid signature does not prove that the session still exists, nor that the factor behind its "aal2" does.
-    public async Task<(bool Active, bool HasFactor)> SessionAsync(string userToken, CancellationToken ct)
+    public async Task<(bool Active, string Factors)> SessionAsync(string userToken, CancellationToken ct)
     {
         var (status, code, user) = await supabase.AuthAsync(HttpMethod.Get, "user", null, userToken, ct);
         if (status == HttpStatusCode.OK && user.ValueKind == JsonValueKind.Object)
-            return (true, user.TryGetProperty("factors", out var factors) && factors.ValueKind == JsonValueKind.Array &&
-                factors.EnumerateArray().Any(f => f.TryGetProperty("status", out var state) && state.ValueEquals("verified")));
-        if (code is "session_not_found" or "session_expired" or "user_banned" or "user_not_found" or "bad_jwt") return default;
+            return (true, user.TryGetProperty("factors", out var factors) && factors.ValueKind == JsonValueKind.Array
+                ? string.Join(',', factors.EnumerateArray().Where(f => f.TryGetProperty("status", out var state) && state.ValueEquals("verified"))
+                    .Select(f => f.GetProperty("id").GetString()).Order(StringComparer.Ordinal)) : "");
+        if (code is "session_not_found" or "session_expired" or "user_banned" or "user_not_found" or "bad_jwt") return (false, "");
         throw Unavailable();
     }
 

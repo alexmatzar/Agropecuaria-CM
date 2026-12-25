@@ -45,7 +45,12 @@ public sealed class AuthorityTokenTests
         var authorize = new CloudAuthorizationRequest(demo.Identity.TenantId, demo.Identity.StoreId, demo.Identity.DeviceId);
         Task<(HttpStatusCode, string?)> Authorize(string token) => Call(http, token, HttpMethod.Post, "v1/auth/authorize", authorize);
 
-        Assert.Equal(HttpStatusCode.OK, (await Authorize(TestIdentity.Token(With()))).Item1); // The untouched copy works.
+        // An authenticator that nobody confirmed from the mailbox does not make an administrator, however recent it is.
+        Assert.Equal((HttpStatusCode.Forbidden, "email_verification_required"), await Authorize(TestIdentity.Token(With())));
+        object[] Mailbox(long sent) => [new { method = "otp", timestamp = sent }, new { method = "totp", timestamp = now }];
+        Assert.Equal((HttpStatusCode.Forbidden, "email_verification_required"), await Authorize(TestIdentity.Token(With(("amr", Mailbox(now - 16 * 60))))));
+        Assert.Equal(HttpStatusCode.OK, (await Authorize(TestIdentity.Token(With(("amr", Mailbox(now)))))).Item1);
+        Assert.Equal(HttpStatusCode.OK, (await Authorize(TestIdentity.Token(With()))).Item1); // Confirmed once, the untouched copy works.
         using var foreign = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         foreach (var token in new[]
         {
@@ -69,10 +74,10 @@ public sealed class AuthorityTokenTests
         // Second factor: absent, then too old for a sensitive change but still valid for reading.
         Assert.Equal((HttpStatusCode.Forbidden, "mfa_required"), await Authorize(TestIdentity.Token(With(("aal", "aal1")))));
         var old = TestIdentity.Token(With(("amr", new object[] { new { method = "password", timestamp = now }, new { method = "totp", timestamp = now - 16 * 60 } })));
-        Assert.Equal(HttpStatusCode.OK, (await Call(http, old, HttpMethod.Get, scope + "users")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Call(http, old, HttpMethod.Get, scope + "users")).Status); Assert.Equal(HttpStatusCode.OK, (await Call(http, old, HttpMethod.Get, scope + "reviews")).Status);
         var cashier = new CreateUserRequest("cashier@example.test", "Cashier", "Cashier", demo.Password, Guid.NewGuid());
         var device = new RegisterDeviceRequest(Guid.NewGuid(), true, false, false, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-        foreach (var (path, body) in new (string, object?)[] { ("users", cashier), ("devices", device), ($"devices/{Guid.NewGuid()}/revoke", null), ($"users/{Guid.NewGuid()}/reset-mfa", null), ($"users/{Guid.NewGuid()}/reset-password", new ResetPasswordRequest(demo.Password)) })
+        foreach (var (path, body) in new (string, object?)[] { ("users", cashier), ("devices", device), ($"devices/{Guid.NewGuid()}/revoke", null), ("reviews/decisions", new ReviewDecision(Guid.NewGuid(), ReviewActions.Regularize, [Guid.NewGuid()], "Sin código reciente")), ($"users/{Guid.NewGuid()}/reset-mfa", null), ($"users/{Guid.NewGuid()}/reset-password", new ResetPasswordRequest(demo.Password)) })
             Assert.Equal((HttpStatusCode.Forbidden, "reauthentication_required"), await Call(http, old, HttpMethod.Post, scope + path, body));
         Assert.Equal(1, demo.Database.Scalar<long>($"SELECT count(*) FROM cloud_memberships WHERE store_id='{demo.Identity.StoreId}'"));
     }

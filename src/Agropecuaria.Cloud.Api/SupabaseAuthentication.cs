@@ -13,7 +13,7 @@ namespace Agropecuaria.Cloud.Api;
 
 internal static class SupabaseAuthentication
 {
-    private const string Assurance = "aal", StrongAt = "mfa_at";
+    private const string Assurance = "aal", StrongAt = "mfa_at", MailboxAt = "mailbox_at", FactorIds = "factors";
 
     public static string Issuer(Uri project) => new Uri(project, "auth/v1").ToString();
 
@@ -46,8 +46,8 @@ internal static class SupabaseAuthentication
                     // Permissions come only from the internal principal. Provider metadata and roles are ignored.
                     var claims = new List<Claim>
                     {
-                        new(Assurance, session.HasFactor && token.FindFirstValue("aal") is { } level ? level : "aal1"),
-                        new(StrongAt, StrongAuthentication(token).ToString(CultureInfo.InvariantCulture))
+                        new(Assurance, session.Factors.Length > 0 && token.FindFirstValue("aal") is { } level ? level : "aal1"), new(FactorIds, session.Factors),
+                        new(StrongAt, Proven(token, "totp").ToString(CultureInfo.InvariantCulture)), new(MailboxAt, Proven(token, "otp").ToString(CultureInfo.InvariantCulture))
                     };
                     if (directory.Principal(subject.ToString()) is { } principal)
                     {
@@ -73,13 +73,14 @@ internal static class SupabaseAuthentication
         var principal = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new AccessDenied();
         if (directory.Get(tenant, store, principal) is not { Active: true } member || admin && (member.Role != "Admin" || member.MustChange)) throw new AccessDenied();
         if (member.Role == "Admin" && context.User.FindFirstValue(Assurance) != "aal2") throw new StepUpRequired(StepUpRequired.Mfa);
-        if (sensitive && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(long.Parse(context.User.FindFirstValue(StrongAt)!, CultureInfo.InvariantCulture)) > StepUpRequired.Window)
-            throw new StepUpRequired(StepUpRequired.Recent);
+        bool Recent(string proof) => DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(long.Parse(context.User.FindFirstValue(proof)!, CultureInfo.InvariantCulture)) <= StepUpRequired.Window;
+        if (member.Role == "Admin" && !directory.ConfirmFactors(member, context.User.FindFirstValue(FactorIds)!, mailbox: Recent(MailboxAt) && Recent(StrongAt))) throw new StepUpRequired(StepUpRequired.Mailbox);
+        if (sensitive && !Recent(StrongAt)) throw new StepUpRequired(StepUpRequired.Recent);
         return member;
     }
 
-    // "amr" keeps the time of the code itself across token renewals.
-    private static long StrongAuthentication(ClaimsPrincipal token)
+    // "amr" keeps the time of each proof itself across token renewals: "totp" is the authenticator and "otp" a code sent by mail.
+    private static long Proven(ClaimsPrincipal token, string proof)
     {
         long latest = 0;
         foreach (var claim in token.FindAll("amr"))
@@ -87,7 +88,7 @@ internal static class SupabaseAuthentication
             try
             {
                 using var method = JsonDocument.Parse(claim.Value);
-                if (method.RootElement.GetProperty("method").GetString() == "totp") latest = Math.Max(latest, method.RootElement.GetProperty("timestamp").GetInt64());
+                if (method.RootElement.GetProperty("method").GetString() == proof) latest = Math.Max(latest, method.RootElement.GetProperty("timestamp").GetInt64());
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
         }
