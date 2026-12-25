@@ -93,6 +93,7 @@ La hizo **quien desarrolló el sprint**, sin agentes ni otras personas. No es un
 |---|---|---|
 | ALTA | La caja leía dos veces el cuerpo del rechazo: solo la primera venta retenida llegaba al centro | Corregido. Lo encontró la prueba con procesos |
 | ALTA | Si el proveedor permitiera cambiar el correo sin confirmar el anterior, quien tuviera la contraseña temporal podría recibir el código y activarse como administrador | Corregido: solo vale el correo registrado en el centro. La prueba falla si se quita la protección |
+| ALTA | El actualizador de Windows compara una huella de toda la base. La hora guardada cada minuto la cambiaba, y una actualización correcta podía darse por fallida | Corregido. Lo encontró el ensayo del MSI en CI |
 | MEDIA | Una decisión sobre 500 operaciones tardaba más que los 10 s que espera la caja | Corregido: 100 por decisión, 1,5 s |
 | MEDIA | Las solicitudes en espera de un negocio ocupaban lugares de todos | Corregido: el turno del negocio va antes que el común |
 | MEDIA | Las decisiones repetidas o rechazadas no dejaban rastro | Corregido |

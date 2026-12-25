@@ -57,6 +57,7 @@ public sealed partial class SqlitePosStore
         }
         foreach (var table in tables)
         {
+            if (table == "clock_state") continue; // The running service writes it every minute; it is not data of the business.
             var name = table.Replace("\"", "\"\"");
             using var cmd = Command(db, tx, $"SELECT rowid,* FROM \"{name}\" ORDER BY rowid");
             using var rows = cmd.ExecuteReader();

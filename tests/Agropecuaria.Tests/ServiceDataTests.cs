@@ -30,6 +30,8 @@ public sealed class ServiceDataTests : IDisposable
         Assert.Equal(3, db.PendingCount());
     }
 
+    private sealed class Later : TimeProvider { public override DateTimeOffset GetUtcNow() => base.GetUtcNow().AddHours(1); }
+
     [Fact]
     public void RestartAndFailedUpdateKeepEveryEventEvenWithOpenWal()
     {
@@ -46,6 +48,10 @@ public sealed class ServiceDataTests : IDisposable
         Assert.Equal(before, existing.InspectForUpdate());
         Assert.Equal(pending, existing.ReadPending(100));
         Assert.Equal(db.Credential(), existing.Credential());
+        // The service writes the time by itself every minute. An update must not take that for damaged data.
+        new SqlitePosStore(FileName, identity, key, new Later(), existingOnly: true).RecordClock();
+        using (var clock = connection.CreateCommand()) { clock.CommandText = "SELECT count(*) FROM clock_state"; Assert.Equal(1L, clock.ExecuteScalar()); }
+        Assert.Equal(before, existing.InspectForUpdate());
         using var change = connection.CreateCommand();
         change.CommandText = "UPDATE outbox SET payload='{}' WHERE sequence=3";
         change.ExecuteNonQuery();
