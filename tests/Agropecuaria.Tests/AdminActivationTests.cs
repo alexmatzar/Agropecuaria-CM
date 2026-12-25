@@ -38,6 +38,12 @@ public sealed class AdminActivationTests
         var scope = $"v1/tenants/{demo.Identity.TenantId}/stores/{demo.Identity.StoreId}/";
         Assert.Equal(HttpStatusCode.Forbidden, await Central("v1/auth/authorize", new CloudAuthorizationRequest(demo.Identity.TenantId, demo.Identity.StoreId, Guid.NewGuid())));
         foreach (var path in new[] { "users", "audit", "reviews" }) Assert.Equal(HttpStatusCode.Forbidden, await Central(scope + path));
+        // Not even with a mailbox of their own, if the provider ever let them change the address of the account.
+        var theirs = $"thief-{Guid.NewGuid():N}@example.test"; TestIdentity.ChangeEmail(email, theirs);
+        await provider.RequestRecoveryAsync(theirs, default);
+        Assert.Equal((HttpStatusCode.Forbidden, "email_verification_required"), await Post(stranger.Http, "api/auth/login",
+            new LoginRequest(theirs, demo.Password, TestIdentity.Totp(stolen), await TestIdentity.RecoveryCode(theirs))));
+        TestIdentity.ChangeEmail(theirs, email); TestIdentity.Backdate(email, TimeSpan.FromMinutes(2));
         Assert.Equal(1, demo.Database.Scalar<long>("SELECT count(*) FROM cloud_admin_factors")); // Only the owner.
 
         // The person cannot enter either, says so, and the owner removes the foreign authenticator. The mailbox decides from there.

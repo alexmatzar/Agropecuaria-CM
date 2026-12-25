@@ -11,7 +11,8 @@ namespace Agropecuaria.Cloud.Infrastructure;
 // the later ones wait behind it. Nothing is skipped or reordered; an administrator decides on each event by its id.
 public sealed partial class CloudReplication
 {
-    private const int MaxDecisions = 500;
+    // One page of the list. Applying it takes about 1.5 s here and the terminal waits 10 s for the answer.
+    private const int MaxDecisions = 100;
     private const string Open = "('Waiting','RequiresReview','Decided','Blocked')";
     private sealed record Held(Guid EventId, Guid DeviceId, long Sequence, SyncEnvelope Original, byte[] Hash, string State, string? Code, string? Decision, int Steps)
     {
@@ -118,7 +119,7 @@ public sealed partial class CloudReplication
     {
         if (request is null || request.OperationId == Guid.Empty || request.EventIds is not { Count: > 0 and <= MaxDecisions } ids || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Count ||
             request.Action is not (ReviewActions.Examine or ReviewActions.Regularize or ReviewActions.Contest or ReviewActions.Close))
-            throw new RuleViolation("Decisión de conciliación inválida.");
+            throw new RuleViolation($"Decisión de conciliación inválida. Admite de 1 a {MaxDecisions} operaciones distintas.");
         if (request.ReferenceEventId != null && (request.Action != ReviewActions.Close || ids.Count != 1)) throw new RuleViolation("La referencia compensatoria se registra al cerrar una sola operación.");
         CashLedger.Reason(request.Reason, true);
         var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request with { EventIds = [.. ids.Order()] }));

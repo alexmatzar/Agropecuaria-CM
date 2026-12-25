@@ -1,4 +1,4 @@
--- Autenticador de cada administrador confirmado con un código enviado a su correo (ADR 006).
+-- Autenticador de cada administrador confirmado con un código enviado a su correo (ADR 003).
 -- Solo se guarda el identificador del factor en el proveedor; el secreto TOTP nunca llega aquí.
 -- Los administradores anteriores confirman una vez en su siguiente entrada: no se supone que ya lo hicieron.
 CREATE TABLE cloud_admin_factors (

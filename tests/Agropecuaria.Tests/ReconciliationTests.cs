@@ -192,6 +192,8 @@ public sealed class ReconciliationTests : IDisposable
         Assert.Equal(1, shop.Count("cloud_account_audit", Tried("ReviewRefused"))); Assert.Equal(4, shop.Count("cloud_account_audit", "action='ReviewRefused'"));
         foreach (var reason in new[] { "", "   ", "no", "línea\nfalsa", new string('x', 201) })
             Assert.Throws<RuleViolation>(() => shop.Decide(ReviewActions.Examine, ids, reason: reason));
+        // More would take longer than the terminal waits for the answer.
+        Assert.Contains("1 a 100", Assert.Throws<RuleViolation>(() => shop.Decide(ReviewActions.Examine, Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()))).Message);
         await shop.Sync.RunOnceAsync(); shop.AssertSameBooks();
     }
 

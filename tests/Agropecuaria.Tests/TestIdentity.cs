@@ -43,6 +43,14 @@ internal static class TestIdentity
         command.Parameters.AddWithValue("age", age); command.Parameters.AddWithValue("email", email); if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("Cuenta de prueba sin correo enviado.");
     }
 
+    // What a provider with a weaker setting would allow: the account answers to an address that only its thief reads.
+    public static void ChangeEmail(string email, string other)
+    {
+        using var db = new NpgsqlConnection($"Host=127.0.0.1;Port={TestStack.Get("DB_PORT")};Database=postgres;Username=supabase_auth_admin;Password={TestStack.Get("POSTGRES_PASSWORD")};SSL Mode=Disable;Pooling=false"); db.Open();
+        using var command = new NpgsqlCommand("UPDATE auth.users SET email=@other WHERE email=@email", db);
+        command.Parameters.AddWithValue("other", other); command.Parameters.AddWithValue("email", email); if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("Cuenta de prueba inexistente.");
+    }
+
     public static string Token(object claims, ECDsa? key = null, string? kid = null, string alg = "ES256")
     {
         using var stack = StackKey(out var stackKid);

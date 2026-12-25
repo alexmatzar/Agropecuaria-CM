@@ -46,7 +46,7 @@ internal static class SupabaseAuthentication
                     // Permissions come only from the internal principal. Provider metadata and roles are ignored.
                     var claims = new List<Claim>
                     {
-                        new(Assurance, session.Factors.Length > 0 && token.FindFirstValue("aal") is { } level ? level : "aal1"), new(FactorIds, session.Factors),
+                        new(Assurance, session.Factors.Length > 0 && token.FindFirstValue("aal") is { } level ? level : "aal1"), new(FactorIds, session.Factors), new(ClaimTypes.Email, session.Email),
                         new(StrongAt, Proven(token, "totp").ToString(CultureInfo.InvariantCulture)), new(MailboxAt, Proven(token, "otp").ToString(CultureInfo.InvariantCulture))
                     };
                     if (directory.Principal(subject.ToString()) is { } principal)
@@ -74,7 +74,9 @@ internal static class SupabaseAuthentication
         if (directory.Get(tenant, store, principal) is not { Active: true } member || admin && (member.Role != "Admin" || member.MustChange)) throw new AccessDenied();
         if (member.Role == "Admin" && context.User.FindFirstValue(Assurance) != "aal2") throw new StepUpRequired(StepUpRequired.Mfa);
         bool Recent(string proof) => DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(long.Parse(context.User.FindFirstValue(proof)!, CultureInfo.InvariantCulture)) <= StepUpRequired.Window;
-        if (member.Role == "Admin" && !directory.ConfirmFactors(member, context.User.FindFirstValue(FactorIds)!, mailbox: Recent(MailboxAt) && Recent(StrongAt))) throw new StepUpRequired(StepUpRequired.Mailbox);
+        // The mailbox is the one that an administrator registered. An address changed at the provider proves nothing here.
+        var registered = string.Equals(context.User.FindFirstValue(ClaimTypes.Email), member.View.Username, StringComparison.OrdinalIgnoreCase);
+        if (member.Role == "Admin" && !directory.ConfirmFactors(member, context.User.FindFirstValue(FactorIds)!, mailbox: registered && Recent(MailboxAt) && Recent(StrongAt))) throw new StepUpRequired(StepUpRequired.Mailbox);
         if (sensitive && !Recent(StrongAt)) throw new StepUpRequired(StepUpRequired.Recent);
         return member;
     }
