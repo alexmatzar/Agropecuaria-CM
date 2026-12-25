@@ -73,6 +73,13 @@ Pruebas anteriores que hubo que tocar, sin rebajar lo que exigen:
 - El alta de administradores de los auxiliares hace el paso del correo, y comprueba que sin él se rechaza.
 - La captura de registros guardaba 200 líneas por proceso; ahora guarda el registro entero, así que la búsqueda de secretos lo cubre todo.
 
+### CI de Windows
+
+El ensayo del MSI falló dos veces y las dos quedan a la vista:
+
+1. `b7ea72d`: defecto de este sprint, la hora guardada dentro de la huella. Corregido en `8f10cde`.
+2. `8f10cde`, primer intento: el arranque sin entorno de la tabla siguiente. El segundo intento, sin cambios, pasó.
+
 ### Compatibilidad
 
 Se compiló la versión `cfa9eb8` y se ejecutó contra el servidor nuevo:
@@ -97,6 +104,7 @@ La hizo **quien desarrolló el sprint**, sin agentes ni otras personas. No es un
 | MEDIA | Una decisión sobre 500 operaciones tardaba más que los 10 s que espera la caja | Corregido: 100 por decisión, 1,5 s |
 | MEDIA | Las solicitudes en espera de un negocio ocupaban lugares de todos | Corregido: el turno del negocio va antes que el común |
 | MEDIA | Las decisiones repetidas o rechazadas no dejaban rastro | Corregido |
+| MEDIA | En el ensayo del MSI, tras instalar a propósito un paquete incorrecto, el servicio arrancó una vez sin su entorno `Staging` y se negó a funcionar. El mismo código pasó al repetirlo | **Abierto.** Intermitente, sin causa confirmada. Este sprint no tocó el instalador |
 | BAJA | La espera entre reintentos crecía aunque la cola avanzara | Corregido |
 | BAJA | Pausas de unos 150 ms al vender y sincronizar a la vez. Ya existían | [Medido](../sync-performance.md#las-pausas-de-150-ms), sin corregir |
 | BAJA | Quien conozca la contraseña temporal puede registrar su propia aplicación e impedir la entrada a la persona legítima, sin obtener acceso | Documentado. Otro administrador lo resuelve |
@@ -112,6 +120,7 @@ No quedan hallazgos críticos ni altos conocidos dentro del alcance.
 - Un administrador de la PC puede ganar tiempo sin conexión apagándola y atrasando la fecha. El centro comprueba los permisos al volver.
 - El proveedor de identidad recibe directamente los intentos de entrada; Cloud.Api no los limita.
 - Una instalación de Windows con la base v9 necesita el procedimiento de migración separado: el servicio solo abre su propio esquema.
+- El arranque intermitente del servicio de Windows durante una actualización fallida. La hipótesis es que Windows lo inicia antes de que el instalador termine de escribir su entorno. Conviene resolverlo antes de instalar en la tienda.
 - Nada de esto se probó en Windows físico, con una red real ni en una nube desplegada.
 
 ## Costos

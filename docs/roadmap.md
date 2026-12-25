@@ -44,6 +44,7 @@ El [Sprint 02.1](audits/sprint-02.1.md) cerró la conciliación de ventas de una
 - Pantallas de WPF para la conciliación, el código de correo y el aviso de hora. Las API ya existen.
 - Procedimiento para intervenir una operación bloqueada (`Blocked`), con registro y sin editar las bases.
 - Migrar de esquema una instalación de Windows: el servicio solo abre el suyo. Hoy exige una copia y el procedimiento separado.
+- Aclarar por qué el servicio de Windows arrancó una vez [sin su entorno](audits/sprint-02.1.md#ci-de-windows) durante el ensayo de una actualización fallida.
 - Un remitente SMTP propio. Sin correo no se puede activar a un administrador.
 - Rotar credenciales y enviar los avisos de seguridad a un sistema externo.
 
