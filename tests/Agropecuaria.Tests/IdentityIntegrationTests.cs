@@ -273,6 +273,7 @@ public sealed class IdentityIntegrationTests
             process.WaitForExit(); // Drains the redirected output.
             return (process.ExitCode, string.Join("\n", Logs[process.Id]));
         }
+        public Dictionary<string, string> CloudSettings { get; } = []; // Limits of the authority, for the tests that must reach them.
         public string? Provider { get; set; }
         public string? Route { get; set; } // How terminals reach the authority, when it is not directly.
         // The process dies without notice and starts again over the same files.
@@ -294,6 +295,7 @@ public sealed class IdentityIntegrationTests
             info.Environment["Cloud__Port"] = cloudPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
             info.Environment["Bootstrap__TenantId"] = (place ?? identity).TenantId.ToString(); info.Environment["Bootstrap__StoreId"] = (place ?? identity).StoreId.ToString();
             info.Environment["Bootstrap__Email"] = email ?? Email; info.Environment["AGROPECUARIA_CLOUD_OWNER_PASSWORD"] = Password;
+            foreach (var (name, value) in CloudSettings) info.Environment[name] = value;
             if (argument != null) info.ArgumentList.Add(argument);
             return Start(info);
         }

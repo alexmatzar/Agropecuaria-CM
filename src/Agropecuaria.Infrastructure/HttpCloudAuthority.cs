@@ -72,6 +72,7 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
             (HttpStatusCode.Conflict, _) => new OperationConflict(Text("detail") ?? "La operación de usuarios entra en conflicto con el estado de nube.", Text("code")),
             (HttpStatusCode.BadRequest, _) => new RuleViolation(Text("detail") ?? "Solicitud de usuarios inválida.", Text("code")),
             (_, CloudUnavailable.Identity) => new CloudUnavailable("El proveedor de identidad no está disponible.", CloudHttp.RetryAfter(response), CloudUnavailable.Identity),
+            (HttpStatusCode.TooManyRequests, SyncCodes.RateLimited) => new CloudUnavailable("La nube recibió demasiadas solicitudes. Espere y reintente.", CloudHttp.RetryAfter(response), SyncCodes.RateLimited),
             _ => new CloudUnavailable(Message, CloudHttp.RetryAfter(response))
         };
     }

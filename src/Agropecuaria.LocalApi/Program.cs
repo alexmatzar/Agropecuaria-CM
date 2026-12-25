@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Authentication;
 using Microsoft.Extensions.Hosting.WindowsServices;
@@ -124,7 +125,13 @@ builder.Services.AddAuthorization(options =>
 });
 builder.Services.AddRateLimiter(options =>
 {
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // The attempts of this terminal, whoever makes them. Selling never passes through here.
+    options.OnRejected = (rejected, _) =>
+    {
+        rejected.HttpContext.Response.Headers.RetryAfter = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait) ? ((int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture) : "60";
+        return new(Results.Problem("Demasiados intentos. Espere y reintente.", statusCode: StatusCodes.Status429TooManyRequests,
+            extensions: new Dictionary<string, object?> { ["code"] = SyncCodes.RateLimited }).ExecuteAsync(rejected.HttpContext));
+    };
     options.AddFixedWindowLimiter("credentials", limiter =>
     { limiter.PermitLimit = 20; limiter.Window = TimeSpan.FromMinutes(1); limiter.QueueLimit = 0; limiter.AutoReplenishment = true; });
 });
@@ -179,7 +186,11 @@ app.Use(async (context, next) =>
     catch (LoginRejected ex) { await Problem(ex, 401, CloudIdentityRejected.InvalidCredentials); }
     catch (AccessDenied ex) { await Problem(ex, 403, "access_denied"); }
     catch (StepUpRequired ex) { await Problem(ex, 403, ex.Code); }
-    catch (CloudUnavailable ex) { await Problem(ex, 503, ex.Code); }
+    catch (CloudUnavailable ex)
+    {
+        if (ex.RetryAfter is { } wait && wait > TimeSpan.Zero) context.Response.Headers.RetryAfter = ((int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        await Problem(ex, 503, ex.Code);
+    }
     catch (CloudIdentityRejected ex) { await Problem(ex, 401, ex.Code); }
     catch (OverflowException) { await Results.Problem("Cantidad o importe fuera de rango.", statusCode: 400).ExecuteAsync(context); }
 });

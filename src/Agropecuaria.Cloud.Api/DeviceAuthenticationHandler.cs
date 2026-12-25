@@ -26,7 +26,7 @@ public sealed class DeviceAuthenticationHandler(IOptionsMonitor<AuthenticationSc
         }
         Context.Items["device"] = actor;
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(
-            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.DeviceId.ToString())], Scheme.Name)), Scheme.Name)));
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.DeviceId.ToString()), new Claim(CloudRateLimits.Business, actor.TenantId.ToString())], Scheme.Name)), Scheme.Name)));
     }
     // The terminal stops selling only on this mark, never on a 401 of an intermediary.
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)

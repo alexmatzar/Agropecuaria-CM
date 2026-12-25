@@ -56,7 +56,7 @@ public sealed class NetworkFaultTests
         Assert.Equal((5L, 995L), (demo.Database.Scalar<long>("SELECT count(*) FROM cloud_sales"), demo.Database.Scalar<long>("SELECT stock_base FROM cloud_products")));
     }
 
-    private static async Task<(IdentityIntegrationTests.Demo.Terminal Till, Guid Product, Guid Shift)> OpenTill(IdentityIntegrationTests.Demo demo)
+    internal static async Task<(IdentityIntegrationTests.Demo.Terminal Till, Guid Product, Guid Shift)> OpenTill(IdentityIntegrationTests.Demo demo)
     {
         var till = demo.StartTerminal(commercial: true); await demo.ReadyAsync(till.Http); await demo.WaitForAuthorityAsync(); await demo.LoginOwnerAsync(till.Http);
         (await till.Http.PostAsJsonAsync("api/admin/sync/enroll", new EnrollSyncRequest(true, false))).EnsureSuccessStatusCode();

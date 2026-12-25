@@ -37,6 +37,7 @@ public sealed class SyncSchedule(SyncSignal work)
             await work.WaitAsync(idle ?? SyncPace.Idle(random), ct);
             return;
         }
+        if (last.Advanced) failures = 0;
         // New work never shortens a failure wait: the retry will read it from SQLite.
         var delay = SyncPace.Retry(++failures, last.RetryAfter, random);
         if (last.RetryAfter != null) await Task.Delay(delay, ct);

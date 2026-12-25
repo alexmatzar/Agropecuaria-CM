@@ -14,7 +14,7 @@ internal static class ImageEndpoints
         {
             var request = context.Request;
             var write = HttpMethods.IsPut(request.Method);
-            if (!await slots.WaitAsync(0, ct)) return Results.StatusCode(429);
+            if (!await slots.WaitAsync(0, ct)) { await CloudRateLimits.Reject(context); return Results.Empty; }
             try
             {
                 var device = (DeviceIdentity)context.Items["device"]!;
@@ -38,6 +38,6 @@ internal static class ImageEndpoints
                 return HttpMethods.IsHead(request.Method) ? Results.Ok() : Results.Bytes(image, "image/webp");
             }
             finally { slots.Release(); }
-        });
+        }).RequireRateLimiting(CloudRateLimits.Images);
     }
 }

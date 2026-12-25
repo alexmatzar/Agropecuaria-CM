@@ -49,7 +49,13 @@ internal static class SupabaseAuthentication
                         new(Assurance, session.HasFactor && token.FindFirstValue("aal") is { } level ? level : "aal1"),
                         new(StrongAt, StrongAuthentication(token).ToString(CultureInfo.InvariantCulture))
                     };
-                    if (directory.Principal(subject.ToString()) is { } principal) claims.Add(new(ClaimTypes.NameIdentifier, principal));
+                    if (directory.Principal(subject.ToString()) is { } principal)
+                    {
+                        claims.Add(new(ClaimTypes.NameIdentifier, principal));
+                        // Only for sharing capacity between businesses. Permissions are read again by Member.
+                        if (Guid.TryParse(context.HttpContext.Request.RouteValues["tenant"]?.ToString(), out var tenant) && Guid.TryParse(context.HttpContext.Request.RouteValues["store"]?.ToString(), out var store) &&
+                            directory.Get(tenant, store, principal) is { Active: true }) claims.Add(new(CloudRateLimits.Business, tenant.ToString()));
+                    }
                     context.Principal = new(new ClaimsIdentity(claims, context.Scheme.Name));
                 },
                 // Missing keys are an outage, not a revocation: the terminal keeps its granted lease and asks again.

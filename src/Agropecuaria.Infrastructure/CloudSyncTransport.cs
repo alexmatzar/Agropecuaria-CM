@@ -23,7 +23,9 @@ public sealed partial class CloudSyncTransport(HttpClient client, Uri? authority
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw CloudHttp.Unreachable(CloudUnavailable.Authority, Unavailable); }
         var outcome = Outcome(response.StatusCode);
         if (outcome == DeliveryOutcome.Unauthorized ? await FromAuthority(response, ct) : outcome != DeliveryOutcome.Unavailable) return response;
-        using (response) throw new CloudUnavailable(Unavailable, CloudHttp.RetryAfter(response));
+        // An outage and a request to slow down both leave everything pending. The code tells a person which one it is.
+        using (response) throw new CloudUnavailable(Unavailable, CloudHttp.RetryAfter(response),
+            response.StatusCode == HttpStatusCode.TooManyRequests && (await Problem(response, ct))("code") == SyncCodes.RateLimited ? SyncCodes.RateLimited : CloudUnavailable.Authority);
     }
     // Revocation stops local sales, so it needs the authority's own mark. A 401 or 403 from a proxy or firewall is an outage.
     private static async Task<bool> FromAuthority(HttpResponseMessage response, CancellationToken ct)

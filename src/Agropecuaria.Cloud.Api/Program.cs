@@ -87,8 +87,10 @@ builder.Services.AddAuthorization(o =>
     o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
     o.AddPolicy("Device", new AuthorizationPolicyBuilder("Device").RequireAuthenticatedUser().Build());
 });
+var limits = builder.AddCloudLimits();
 var app = builder.Build();
 app.UseExceptionHandler();
+app.UseAddressLimits(limits);
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
@@ -107,35 +109,35 @@ app.Use(async (context, next) =>
     catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation) { await Problem("Conflicto de identidad o registro duplicado.", 409); }
     catch (NpgsqlException ex) when (ex.IsTransient || ex is not PostgresException) { await Problem("Base central temporalmente no disponible.", 503, CloudUnavailable.Authority); }
 });
-app.UseAuthentication(); app.UseAuthorization();
+app.UseRequestTimeouts(); app.UseAuthentication(); app.UseAuthorization(); app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { Status = "CloudAuthorityDevelopment", Directory = "PostgreSQL" })).AllowAnonymous();
 ReplicationEndpoints.Map(app, directory, replication, new SupabaseImageObjects(supabase));
 app.MapGet("/v1/auth/stores", (HttpContext context) =>
-    Results.Ok(context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } principal ? directory.Discover(principal) : []));
+    Results.Ok(context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } principal ? directory.Discover(principal) : [])).RequireRateLimiting(CloudRateLimits.Sessions);
 app.MapPost("/v1/auth/authorize", (CloudAuthorizationRequest request, HttpContext context) =>
 {
     var membership = directory.Member(context, request.TenantId, request.StoreId);
     var now = DateTimeOffset.UtcNow;
     return Results.Ok(new CloudGrant(membership.TenantId, membership.StoreId, membership.Uid, membership.View, membership.Version, now, now.AddHours(24)));
-});
+}).RequireRateLimiting(CloudRateLimits.Sessions);
 app.MapGet("/v1/tenants/{tenant:guid}/stores/{store:guid}/audit", (Guid tenant, Guid store, HttpContext context) =>
-    Results.Ok(directory.AccountAudit(directory.Member(context, tenant, store, admin: true))));
+    Results.Ok(directory.AccountAudit(directory.Member(context, tenant, store, admin: true)))).RequireRateLimiting(CloudRateLimits.Queries);
 var reviews = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/reviews");
 reviews.MapGet("", (Guid tenant, Guid store, bool? all, long? after, HttpContext context) =>
-    Results.Ok(replication.Reviews(directory.Member(context, tenant, store, admin: true), all ?? false, after ?? 0)));
+    Results.Ok(replication.Reviews(directory.Member(context, tenant, store, admin: true), all ?? false, after ?? 0))).RequireRateLimiting(CloudRateLimits.Queries);
 reviews.MapGet("/health", (Guid tenant, Guid store, HttpContext context) =>
-    Results.Ok(replication.Health(directory.Member(context, tenant, store, admin: true))));
+    Results.Ok(replication.Health(directory.Member(context, tenant, store, admin: true)))).RequireRateLimiting(CloudRateLimits.Queries);
 reviews.MapPost("/decisions", (Guid tenant, Guid store, ReviewDecision decision, HttpContext context) =>
-    Results.Ok(replication.Decide(directory.Member(context, tenant, store, admin: true, sensitive: true), decision)));
+    Results.Ok(replication.Decide(directory.Member(context, tenant, store, admin: true, sensitive: true), decision))).RequireRateLimiting(CloudRateLimits.Decisions);
 var group = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/users");
-group.MapGet("", (Guid tenant, Guid store, HttpContext context) => Results.Ok(directory.List(directory.Member(context, tenant, store, admin: true))));
+group.MapGet("", (Guid tenant, Guid store, HttpContext context) => Results.Ok(directory.List(directory.Member(context, tenant, store, admin: true)))).RequireRateLimiting(CloudRateLimits.Queries);
 group.MapPost("", async (Guid tenant, Guid store, CreateUserRequest request, HttpContext context, CancellationToken ct) =>
 {
     var actor = directory.Member(context, tenant, store, admin: true, sensitive: true);
     return Results.Ok(await provisioning.CreateAsync(new(actor.TenantId, actor.StoreId, actor.Id, actor.Uid), request, ct));
-});
+}).RequireRateLimiting(CloudRateLimits.Changes);
 group.MapPatch("/{id:guid}", (Guid tenant, Guid store, Guid id, UpdateUserRequest request, HttpContext context) =>
-    Results.Ok(directory.Update(directory.Member(context, tenant, store, admin: true, sensitive: true), id, request).View));
+    Results.Ok(directory.Update(directory.Member(context, tenant, store, admin: true, sensitive: true), id, request).View)).RequireRateLimiting(CloudRateLimits.Changes);
 group.MapPost("/{id:guid}/reset-password", async (Guid tenant, Guid store, Guid id, ResetPasswordRequest request, HttpContext context, CancellationToken ct) =>
 {
     CloudPassword.Validate(request.TemporaryPassword);
@@ -144,7 +146,7 @@ group.MapPost("/{id:guid}/reset-password", async (Guid tenant, Guid store, Guid 
     await accounts.ResetPasswordAsync(subject, request.TemporaryPassword, ct);
     directory.RecordAccountEvent(actor, "PasswordResetCompleted", target.Id);
     return Results.Ok(new { Updated = true });
-});
+}).RequireRateLimiting(CloudRateLimits.Credentials);
 // For a lost authenticator. The account must enroll a new one before it can act as administrator again.
 group.MapPost("/{id:guid}/reset-mfa", async (Guid tenant, Guid store, Guid id, HttpContext context, CancellationToken ct) =>
 {
@@ -154,7 +156,7 @@ group.MapPost("/{id:guid}/reset-mfa", async (Guid tenant, Guid store, Guid id, H
     await accounts.RemoveFactorsAsync(subject, ct);
     directory.RecordAccountEvent(actor, "MfaResetCompleted", target.Id);
     return Results.Ok(new { Updated = true });
-});
+}).RequireRateLimiting(CloudRateLimits.Credentials);
 group.MapPost("/me/password", async (Guid tenant, Guid store, ChangePasswordRequest request, HttpContext context, CancellationToken ct) =>
 {
     CloudPassword.Validate(request.NewPassword);
@@ -163,7 +165,7 @@ group.MapPost("/me/password", async (Guid tenant, Guid store, ChangePasswordRequ
     directory.SetPasswordChange(actor, actor.Id, false);
     directory.RecordAccountEvent(actor, "PasswordChanged", actor.Id);
     return Results.Ok(new { Updated = true });
-});
+}).RequireRateLimiting(CloudRateLimits.Credentials);
 await app.RunAsync();
 
 (Membership Actor, Membership Target, string Subject) Resettable(HttpContext context, Guid tenant, Guid store, Guid id)

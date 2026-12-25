@@ -47,7 +47,8 @@ public interface ISyncTransport
     async Task<Delivery> DeliverAsync(SyncEnvelope envelope, CancellationToken cancellationToken) => new(await SendAsync(envelope, cancellationToken));
 }
 
-public sealed record SyncRun(bool Healthy, TimeSpan? RetryAfter = null);
+// Advanced: this cycle delivered something before it stopped, so the next wait starts short again.
+public sealed record SyncRun(bool Healthy, TimeSpan? RetryAfter = null, bool Advanced = false);
 
 // A cycle is serialized even if manually triggered while the background worker is running.
 public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IReplicationStore? replica = null)
@@ -57,6 +58,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
     private string? errorCode;
     private long? members;
     private int failed;
+    private bool advanced;
     // A role change or a revocation is noticed by the ordinary pull, so the operator session needs no polling of its own.
     public SyncSignal MembersChanged { get; } = new();
 
@@ -70,7 +72,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
 
     public async Task<SyncRun> RunOnceAsync(CancellationToken cancellationToken = default)
     {
-        var run = await CycleAsync(cancellationToken);
+        var run = await CycleAsync(cancellationToken) with { Advanced = advanced };
         if (run.Healthy) Volatile.Write(ref failed, 0); else Interlocked.Increment(ref failed);
         return run;
     }
@@ -80,6 +82,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
         await gate.WaitAsync(cancellationToken);
         try
         {
+            advanced = false;
             if (!transport.IsConfigured) { Set(replica?.EnrollmentPending() == true ? "AttentionRequired" : "NotConfigured", replica?.EnrollmentPending() == true ? "enrollment_pending" : null); return new(true); }
             Set("Syncing", null);
             var reachable = await transport.ProbeAsync(cancellationToken);
@@ -114,7 +117,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
             foreach (var envelope in batch)
             {
                 var sent = await transport.DeliverAsync(envelope, ct);
-                if (sent.Outcome == DeliveryOutcome.Accepted) { outbox.Acknowledge(envelope.EventId, DateTimeOffset.UtcNow, sent.Review); continue; }
+                if (sent.Outcome == DeliveryOutcome.Accepted) { outbox.Acknowledge(envelope.EventId, DateTimeOffset.UtcNow, sent.Review); advanced = true; continue; }
                 if (sent.Code != null && sent.Outcome is DeliveryOutcome.Held or DeliveryOutcome.Rejected) outbox.Hold(envelope.EventId, sent.Review ?? ReviewStates.Blocked, sent.Code);
                 return sent.Outcome == DeliveryOutcome.Held ? await SubmitRestAsync(ct) ?? sent : sent;
             }
@@ -133,7 +136,7 @@ public sealed class SyncCoordinator(IOutbox outbox, ISyncTransport transport, IR
                 // Accepted means that the decision arrived in between. The next cycle acknowledges everything in order.
                 if (sent.Outcome == DeliveryOutcome.Accepted) return null;
                 if (sent.Outcome != DeliveryOutcome.Held) return sent;
-                outbox.Hold(envelope.EventId, sent.Review!, sent.Code);
+                outbox.Hold(envelope.EventId, sent.Review!, sent.Code); advanced = true;
             }
         return null;
     }
