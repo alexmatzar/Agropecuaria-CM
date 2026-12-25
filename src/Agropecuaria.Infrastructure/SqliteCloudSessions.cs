@@ -27,7 +27,7 @@ public sealed partial class SqlitePosStore
         ValidateGrant(grant);
         if (!ClockAgrees(grant)) throw WrongClock();
         using var connection = Open(); using var transaction = connection.BeginTransaction();
-        CacheGrant(connection, transaction, grant);
+        CacheGrant(connection, transaction, grant); TrustServerTime(connection, transaction, grant.ValidatedAtUtc);
         // One interactive operator per terminal: only a successful online login switches the account.
         Execute(connection, transaction, "DELETE FROM sessions");
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)); var hash = TokenHash(token);
@@ -39,6 +39,13 @@ public sealed partial class SqlitePosStore
         transaction.Commit(); return new(token, grant.OfflineUntilUtc, grant.User);
     }
     public OperatorIdentity? AuthenticateCloudSession(string token)
+    {
+        RecordClock();
+        return clock.Read().Reliable ? Session(token) : null;
+    }
+    // The lease may still be valid, but this computer cannot prove how much of it is left. Only the authority can.
+    public bool NeedsRevalidation(string token) => !clock.Read().Reliable && Session(token) != null;
+    private OperatorIdentity? Session(string token)
     {
         if (token.Length is < 40 or > 100) return null;
         using var connection = Open(); using var transaction = connection.BeginTransaction(deferred: true);
@@ -58,7 +65,7 @@ public sealed partial class SqlitePosStore
     }
     public CachedCloudSession? GetCloudSession(string token)
     {
-        if (AuthenticateCloudSession(token) == null) return null;
+        if (Session(token) == null) return null;
         return ActiveCloudSessions().SingleOrDefault(s => s.TokenHash == TokenHash(token));
     }
     public IReadOnlyList<CachedCloudSession> ActiveCloudSessions()
@@ -84,6 +91,7 @@ public sealed partial class SqlitePosStore
         if (Scalar(connection, transaction, "SELECT token_hash FROM cloud_sessions WHERE token_hash=$hash", ("$hash", session.TokenHash)) == null) return;
         CacheGrant(connection, transaction, grant);
         if (!ClockAgrees(grant)) { transaction.Commit(); throw WrongClock(); } // The current role applies; the lease keeps its end.
+        TrustServerTime(connection, transaction, grant.ValidatedAtUtc);
         Execute(connection, transaction, "UPDATE sessions SET expires_at=$expires,idle_expires_at=$expires WHERE token_hash=$hash",
             ("$expires", Timestamp(grant.OfflineUntilUtc)), ("$hash", session.TokenHash));
         Execute(connection, transaction, "UPDATE cloud_sessions SET last_validated_at=$validated WHERE token_hash=$hash",
@@ -111,7 +119,8 @@ public sealed partial class SqlitePosStore
     }
     // A wrong date on this computer says nothing about the account, so it never ends a session. It never grants or extends one either.
     private bool ClockAgrees(CloudGrant grant) =>
-        grant.OfflineUntilUtc > Now && grant.ValidatedAtUtc <= Now.AddMinutes(2) && grant.ValidatedAtUtc >= Now.AddMinutes(-2);
+        (timeProvider ?? TimeProvider.System).GetUtcNow() is var wall &&
+        grant.OfflineUntilUtc > wall && grant.ValidatedAtUtc <= wall.AddMinutes(2) && grant.ValidatedAtUtc >= wall.AddMinutes(-2);
     private static CloudUnavailable WrongClock() =>
         new("La fecha u hora de este equipo no coincide con la nube. Corríjala y reintente.", code: CloudUnavailable.Clock);
     private static void CacheGrant(SqliteConnection connection, SqliteTransaction transaction, CloudGrant grant)

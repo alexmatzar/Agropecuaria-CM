@@ -15,6 +15,7 @@ public sealed class CloudOperatorService(IIdentityProvider provider, ICloudAutho
 
     public OperatorIdentity? Authenticate(string token) => cache.AuthenticateCloudSession(token);
     public bool HasExpired(string token) => cache.HasExpired(token);
+    public bool NeedsRevalidation(string token) => cache.NeedsRevalidation(token);
 
     public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken ct)
     {

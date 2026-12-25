@@ -14,7 +14,7 @@ public sealed class SyncWorker(ServiceGate gate, SyncCoordinator coordinator, Sq
         while (!stoppingToken.IsCancellationRequested)
         {
             var run = new SyncRun(false);
-            try { run = await coordinator.RunOnceAsync(stoppingToken); }
+            try { store.RecordClock(); run = await coordinator.RunOnceAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
             {

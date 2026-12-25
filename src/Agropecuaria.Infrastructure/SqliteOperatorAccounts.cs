@@ -16,7 +16,6 @@ public sealed partial class SqlitePosStore
     private static readonly PasswordHasher<object> Hasher = new(Options.Create(new PasswordHasherOptions { IterationCount = 220_000 }));
     private static readonly object HashSubject = new();
     private static readonly string DummyHash = Hasher.HashPassword(HashSubject, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-    private DateTimeOffset Now => (timeProvider ?? TimeProvider.System).GetUtcNow();
     private static string Timestamp(DateTimeOffset value) => value.ToUniversalTime().ToString("O");
 
     private static void InitializeSecurity(SqliteConnection connection, SqliteTransaction transaction) =>

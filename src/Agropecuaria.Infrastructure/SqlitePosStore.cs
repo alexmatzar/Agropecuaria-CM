@@ -21,7 +21,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
 
     public void Initialize()
     {
-        if (existingOnly) { RequireExistingInstallation(); return; }
+        if (existingOnly) { RequireExistingInstallation(); LoadClock(); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
         using var connection = Open();
         using (var pragma = connection.CreateCommand())
@@ -87,7 +87,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 8) InitializeRecovery(connection, transaction);
         if (version < 9) InitializeImages(connection, transaction);
         if (version < 10) InitializeReviews(connection, transaction);
-        transaction.Commit();
+        transaction.Commit(); LoadClock();
     }
 
     public ProductView CreateProduct(CreateProductRequest request, OperatorIdentity? actor = null)

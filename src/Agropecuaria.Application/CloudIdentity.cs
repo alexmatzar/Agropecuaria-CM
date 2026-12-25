@@ -73,6 +73,7 @@ public interface ICloudSessionCache
     LoginResult BeginCloudSession(CloudGrant grant, string refreshToken);
     OperatorIdentity? AuthenticateCloudSession(string token);
     bool HasExpired(string token);
+    bool NeedsRevalidation(string token);
     CachedCloudSession? GetCloudSession(string token);
     IReadOnlyList<CachedCloudSession> ActiveCloudSessions();
     void SaveRefreshToken(CachedCloudSession session, string refreshToken);
