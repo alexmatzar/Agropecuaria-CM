@@ -96,6 +96,14 @@ public sealed class CloudOperatorService(IIdentityProvider provider, ICloudAutho
         access => authority is ICloudAuditAuthority audit
             ? audit.AuditAsync(access, installation.TenantId, installation.StoreId, ct)
             : throw new CloudUnavailable("La auditoría central no está disponible."), ct);
+    public Task<ReviewPage> ReviewsAsync(string token, bool all, long after, CancellationToken ct) => Review(token, (reviews, access) =>
+        reviews.ReviewsAsync(access, installation.TenantId, installation.StoreId, all, after, ct), ct);
+    public Task<ReviewPage> DecideAsync(string token, ReviewDecision decision, CancellationToken ct) => Review(token, (reviews, access) =>
+        reviews.DecideAsync(access, installation.TenantId, installation.StoreId, decision, ct), ct);
+    public Task<ReviewHealth> ReviewHealthAsync(string token, CancellationToken ct) => Review(token, (reviews, access) =>
+        reviews.HealthAsync(access, installation.TenantId, installation.StoreId, ct), ct);
+    private Task<T> Review<T>(string token, Func<IReviewAuthority, string, Task<T>> action, CancellationToken ct) => Administer(token, access =>
+        action(authority as IReviewAuthority ?? throw new CloudUnavailable("La conciliación central no está disponible."), access), ct);
     public Task<UserView> CreateUserAsync(string token, CreateUserRequest request, CancellationToken ct) => Administer(token,
         access => authority.CreateUserAsync(access, installation.TenantId, installation.StoreId, request, ct), ct);
     public Task<UserView> UpdateUserAsync(string token, Guid id, UpdateUserRequest request, CancellationToken ct) => Administer(token, async access =>

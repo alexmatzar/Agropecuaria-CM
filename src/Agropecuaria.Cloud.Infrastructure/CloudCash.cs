@@ -8,25 +8,28 @@ namespace Agropecuaria.Cloud.Infrastructure;
 
 public sealed partial class CloudReplication
 {
-    private static void ApplyCash(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, SaleCompletedPayload? sale = null)
+    // The caller holds the store lock. Today's central authorization is checked even for delayed offline events.
+    // "decided" only requires that the person belonged to this store: a revoked operator exists, an invented one does not.
+    private static (OperatorRole Role, int Limit) Permission(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, Guid id, bool decided = false)
+    {
+        using var command = Command(db, tx, """
+            SELECT role,max_discount_bps,active,must_change FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
+            AND operator_id=@actor FOR SHARE
+            """, [.. Scope(envelope.TenantId, envelope.StoreId), ("actor", id.ToString())]);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) throw new OperationConflict("El operador no pertenece a esta sucursal.", SyncCodes.OperatorUnknown);
+        if (!decided && reader.GetInt32(2) != 1) throw new OperationConflict("El operador no está activo.", SyncCodes.OperatorRevoked);
+        if (!decided && reader.GetInt32(3) != 0) throw new OperationConflict("El operador debe cambiar su contraseña.", SyncCodes.PasswordPending);
+        return (Enum.Parse<OperatorRole>(reader.GetString(0)), reader.GetInt32(1));
+    }
+    private static void RequireAdminOperator(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, Guid id, bool decided)
+    {
+        if (Permission(db, tx, envelope, id, decided).Role != OperatorRole.Admin && !decided)
+            throw new OperationConflict("Se requiere conciliación de permisos para este movimiento.", SyncCodes.RoleChanged);
+    }
+    private static void ApplyCash(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, bool decided, SaleCompletedPayload? sale = null)
     {
         var scope = Scope(envelope.TenantId, envelope.StoreId);
-        // Accept holds the store lock. Check current central authorization even for delayed offline events.
-        (OperatorRole Role, int Limit) Permission(Guid id)
-        {
-            using var command = Command(db, tx, """
-                SELECT role,max_discount_bps FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
-                AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
-                """, [.. scope, ("actor", id.ToString())]);
-            using var reader = command.ExecuteReader();
-            if (!reader.Read()) throw new OperationConflict("El operador no está activo.");
-            return reader.GetString(0) switch
-            {
-                "Admin" => (OperatorRole.Admin, 0),
-                "Cashier" => (OperatorRole.Cashier, reader.GetInt32(1)),
-                _ => throw new OperationConflict("Se requiere conciliación de permisos de caja.")
-            };
-        }
         var json = Scalar(db, tx, """
             SELECT e.entry_json::text FROM cloud_cash_shifts s JOIN cloud_cash_entries e
             ON (e.tenant_id,e.store_id,e.shift_id,e.revision)=(s.tenant_id,s.store_id,s.id,s.revision)
@@ -34,8 +37,9 @@ public sealed partial class CloudReplication
             """, scope);
         var active = json == null ? null : JsonSerializer.Deserialize<CashEntry>((string)json)!.Shift;
         var adjustment = envelope.Kind is SaleAdjustments.Returned or SaleAdjustments.Voided
-            ? SaleAdjustments.Validate(envelope, active, id => Receipt(db, tx, envelope, id), id => Permission(id).Role) : null;
-        var entry = adjustment?.Cash ?? CashLedger.Validate(envelope, active, sale, Permission);
+            ? SaleAdjustments.Validate(envelope, active, id => Receipt(db, tx, envelope, id), decided ? null : id => Permission(db, tx, envelope, id).Role) : null;
+        var entry = adjustment?.Cash ?? CashLedger.Validate(envelope, active, sale, decided ? null : id => Permission(db, tx, envelope, id));
+        if (decided) Permission(db, tx, envelope, entry.OperatorId, decided);
         var state = entry.Shift;
         if (entry.Kind == CashLedger.Opened)
         {

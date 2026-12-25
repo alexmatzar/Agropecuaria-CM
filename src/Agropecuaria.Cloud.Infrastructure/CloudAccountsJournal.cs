@@ -111,7 +111,7 @@ public sealed partial class CloudDirectory : ICloudProvisioningJournal
         AccountAudit(connection, transaction, new(actor.TenantId, actor.StoreId, actor.Id, actor.Uid), action, subject, null, new { });
         transaction.Commit();
     }
-    private static void AccountAudit(NpgsqlConnection connection, NpgsqlTransaction transaction, CloudAccountActor actor, string action, Guid? subject, Guid? operation, object details) =>
+    internal static void AccountAudit(NpgsqlConnection connection, NpgsqlTransaction transaction, CloudAccountActor actor, string action, Guid? subject, Guid? operation, object details) =>
         Execute(connection, transaction, """
             INSERT INTO cloud_account_audit(tenant_id,store_id,actor_uid,action,subject_id,operation_id,recorded_at,details_json)
             VALUES(@tenant,@store,@uid,@action,@subject,@op,@time,@details)

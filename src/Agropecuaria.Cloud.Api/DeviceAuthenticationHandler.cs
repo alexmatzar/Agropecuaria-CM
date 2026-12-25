@@ -19,12 +19,20 @@ public sealed class DeviceAuthenticationHandler(IOptionsMonitor<AuthenticationSc
             !Guid.TryParse(Request.RouteValues["device"]?.ToString(), out var device))
             return Task.FromResult(AuthenticateResult.NoResult());
         var actor = replication.Authenticate(tenant, store, device, header[7..]);
-        if (actor == null) return Task.FromResult(AuthenticateResult.Fail("Credencial de dispositivo inválida o revocada."));
+        if (actor == null)
+        {
+            Context.Items["refused"] = replication.Refused(tenant, store, device, header[7..]);
+            return Task.FromResult(AuthenticateResult.Fail("Credencial de dispositivo inválida o revocada."));
+        }
         Context.Items["device"] = actor;
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(
             new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor.DeviceId.ToString())], Scheme.Name)), Scheme.Name)));
     }
     // The terminal stops selling only on this mark, never on a 401 of an intermediary.
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
-    { Response.StatusCode = StatusCodes.Status401Unauthorized; Response.Headers.WWWAuthenticate = "Device"; return Task.CompletedTask; }
+    {
+        Response.Headers.WWWAuthenticate = "Device";
+        return Results.Problem("Credencial de dispositivo inválida o revocada.", statusCode: StatusCodes.Status401Unauthorized,
+            extensions: new Dictionary<string, object?> { ["code"] = Context.Items["refused"] ?? "device_unknown" }).ExecuteAsync(Context);
+    }
 }

@@ -13,9 +13,12 @@ public sealed record SaleResult(Guid SaleId, long TotalMinor, string Currency, D
     Guid? ShiftId = null, long? ChangeMinor = null, long DiscountMinor = 0);
 public sealed record SyncEnvelope(Guid EventId, Guid TenantId, Guid StoreId, Guid DeviceId,
     long Sequence, int SchemaVersion, string Kind, string Payload, DateTimeOffset CreatedAtUtc);
-public sealed record SyncAcknowledgement(Guid EventId);
+// Duplicate: the event was already in the books and nothing was applied again. Review: how a held event got there.
+public sealed record SyncAcknowledgement(Guid EventId, bool Duplicate = false, string? Review = null);
 public sealed record SyncStatus(string State, long PendingCount, DateTimeOffset? LastSuccessUtc,
     string? ErrorCode);
+// ReviewCount: pending here and already kept by the center. FailedCycles restarts with every healthy cycle.
+public sealed record SyncHealth(SyncStatus Status, long ReviewCount, DateTimeOffset? OldestPendingUtc, int FailedCycles);
 
 public sealed record LoginRequest(string Username, string Password, string? MfaCode = null);
 public sealed record MfaCodeRequest(string Code);

@@ -171,11 +171,11 @@ app.Use(async (context, next) =>
         if (gate.Blocked && context.Request.Path != "/health")
         { context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
     }
-    Task Problem(Exception ex, int status, string code) =>
-        Results.Problem(ex.Message, statusCode: status, extensions: new Dictionary<string, object?> { ["code"] = code }).ExecuteAsync(context);
+    Task Problem(Exception ex, int status, string? code) =>
+        Results.Problem(ex.Message, statusCode: status, extensions: code == null ? null : new Dictionary<string, object?> { ["code"] = code }).ExecuteAsync(context);
     try { await next(context); }
-    catch (RuleViolation ex) { await Results.Problem(ex.Message, statusCode: 400).ExecuteAsync(context); }
-    catch (OperationConflict ex) { await Results.Problem(ex.Message, statusCode: 409).ExecuteAsync(context); }
+    catch (RuleViolation ex) { await Problem(ex, 400, ex.Code); }
+    catch (OperationConflict ex) { await Problem(ex, 409, ex.Code); }
     catch (LoginRejected ex) { await Problem(ex, 401, CloudIdentityRejected.InvalidCredentials); }
     catch (AccessDenied ex) { await Problem(ex, 403, "access_denied"); }
     catch (StepUpRequired ex) { await Problem(ex, 403, ex.Code); }
@@ -258,6 +258,16 @@ admin.MapPost("/users/{id:guid}/reset-mfa", async (Guid id, HttpContext context,
 admin.MapGet("/audit", (HttpContext context, IOperatorAccounts accounts) => Results.Ok(accounts.Audit(Actor(context))));
 admin.MapGet("/cloud-audit", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
     Results.Ok(await cloud.AuditAsync(Token(context), ct)));
+var review = admin.MapGroup("/reviews");
+review.MapGet("", async (bool? all, long? after, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
+    Results.Ok(await cloud.ReviewsAsync(Token(context), all ?? false, after ?? 0, ct)));
+review.MapGet("/health", async (HttpContext context, CloudOperatorService cloud, CancellationToken ct) => Results.Ok(await cloud.ReviewHealthAsync(Token(context), ct)));
+review.MapPost("/decisions", async (ReviewDecision decision, HttpContext context, CloudOperatorService cloud, CancellationToken ct) =>
+{
+    var result = await cloud.DecideAsync(Token(context), decision, ct);
+    store.EventsCommitted.Raise(); // The queue may move now; do not wait for the idle interval.
+    return Results.Ok(result);
+});
 app.MapGet("/api/products", (IPosStore pos) =>
 { if (!store.IsReady()) throw new OperationConflict("Enlace o restauración pendiente; consulte el estado de sincronización."); return Results.Ok(pos.ListProducts()); }).RequireAuthorization("Ready");
 app.MapPost("/api/products", (CreateProductRequest request, HttpContext context, IPosStore pos) => Results.Ok(pos.CreateProduct(request, Actor(context)))).RequireAuthorization("Admin");
@@ -287,6 +297,8 @@ app.MapPost("/api/sales", (CreateSaleRequest request, HttpContext context, IPosS
 app.MapGet("/api/sales", (HttpContext context) =>
     Results.Ok(store.ListSales(viewer: Actor(context)))).RequireAuthorization("Ready");
 app.MapGet("/api/sync/status", (SyncCoordinator sync) => Results.Ok(sync.Status)).RequireAuthorization("Ready");
+app.MapGet("/api/sync/health", (SyncCoordinator sync) => Results.Ok(sync.Health())).RequireAuthorization("Ready");
+app.MapGet("/api/sync/operations", (HttpContext context) => Results.Ok(store.SyncOperations(Actor(context)))).RequireAuthorization("Ready");
 if (!serviceMode) app.Logger.LogWarning("Desarrollo: HTTP solo loopback. No usar datos reales.");
 await app.RunAsync();
 

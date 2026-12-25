@@ -10,7 +10,7 @@ public sealed record ServiceDataState(int Schema, long Sales, long Pending, stri
 
 public sealed partial class SqlitePosStore
 {
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
 
     private void ValidateExisting(SqliteConnection db, SqliteTransaction tx)
     {

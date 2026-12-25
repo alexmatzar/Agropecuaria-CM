@@ -81,49 +81,75 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
             [.. Scope(tenant, store), ("device", device)]);
         return command.ExecuteScalar() is byte[] hash && CryptographicOperations.FixedTimeEquals(hash, SHA256.HashData(bytes)) ? new(tenant, store, device) : null;
     }
+    // Why a terminal that still knows its own secret was turned away. A wrong secret learns nothing.
+    public string? Refused(Guid tenant, Guid store, Guid device, string secret)
+    {
+        var bytes = new byte[32];
+        if (secret.Length != 44 || !Convert.TryFromBase64String(secret, bytes, out var size) || size != 32) return null;
+        using var connection = open(); using var transaction = CloudScope.Store(connection, tenant, store);
+        (string, object?)[] scope = [.. Scope(tenant, store), ("device", device)];
+        if (Scalar(connection, transaction, "SELECT secret_hash FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device AND NOT active", scope) is not byte[] hash ||
+            !CryptographicOperations.FixedTimeEquals(hash, SHA256.HashData(bytes))) return null;
+        return Scalar(connection, transaction, "SELECT action FROM cloud_device_audit WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device ORDER BY id DESC LIMIT 1", scope) is "WriterReplaced"
+            ? SyncCodes.WriterReplaced : SyncCodes.DeviceRevoked;
+    }
+    // Applies the event or throws and keeps nothing. Submit also keeps what a person must decide.
     public SyncAcknowledgement Accept(DeviceIdentity actor, SyncEnvelope envelope)
     {
         BusinessEvents.ValidateEnvelope(envelope);
         if (envelope.TenantId != actor.TenantId || envelope.StoreId != actor.StoreId || envelope.DeviceId != actor.DeviceId) throw new AccessDenied();
-        var hash = BusinessEvents.Hash(envelope);
         using var connection = open(); using var transaction = CloudScope.Store(connection, actor.TenantId, actor.StoreId);
         LockStore(connection, transaction, actor.TenantId, actor.StoreId);
         var (canWrite, lastSequence) = Device(connection, transaction, actor);
         if (!canWrite) throw new AccessDenied();
-        using (var command = Command(connection, transaction, "SELECT content_hash FROM cloud_events WHERE tenant_id=@tenant AND store_id=@store AND event_id=@event",
-            [.. Scope(actor.TenantId, actor.StoreId), ("event", envelope.EventId)]))
-        {
-            if (command.ExecuteScalar() is byte[] saved)
-            {
-                if (!CryptographicOperations.FixedTimeEquals(hash, saved)) throw new OperationConflict("EventId ya recibido con otro contenido.");
-                return new(envelope.EventId);
-            }
-        }
-        if (envelope.Sequence != checked(lastSequence + 1)) throw new OperationConflict("Falta un evento anterior o se reutilizó una secuencia.");
+        // The receipt comes before any permission: a lost answer is repeated even if the operator was revoked meanwhile.
+        if (Acknowledged(connection, transaction, envelope, out var held) is { } receipt) return receipt;
+        if (held) throw new OperationConflict("La operación espera conciliación.", SyncCodes.ReviewRequired);
+        if (envelope.Sequence != checked(lastSequence + 1)) throw new OperationConflict("Falta un evento anterior o se reutilizó una secuencia.", SyncCodes.SequenceConflict);
+        Apply(connection, transaction, envelope, decided: false);
+        transaction.Commit(); return new(envelope.EventId);
+    }
+    private static SyncAcknowledgement? Acknowledged(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope, out bool held)
+    {
+        using var command = Command(connection, transaction, """
+            SELECT (SELECT content_hash FROM cloud_events WHERE tenant_id=@tenant AND store_id=@store AND event_id=@event),
+                (SELECT state FROM cloud_reviews WHERE tenant_id=@tenant AND store_id=@store AND event_id=@event)
+            """, [.. Scope(envelope.TenantId, envelope.StoreId), ("event", envelope.EventId)]);
+        using var reader = command.ExecuteReader(); reader.Read();
+        var review = reader.IsDBNull(1) ? null : reader.GetString(1);
+        held = review != null;
+        if (reader.IsDBNull(0)) return null;
+        if (!CryptographicOperations.FixedTimeEquals(BusinessEvents.Hash(envelope), (byte[])reader.GetValue(0)))
+            throw new OperationConflict("EventId ya recibido con otro contenido.", SyncCodes.ContentMismatch);
+        return new(envelope.EventId, Duplicate: true, review);
+    }
+    // The event, everything it changes and both counters, in the caller's transaction. "decided" replaces today's
+    // permission of the operator with the one written in the event, never the checks of stock, cash and amounts.
+    private static void Apply(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope, bool decided)
+    {
+        var actor = new DeviceIdentity(envelope.TenantId, envelope.StoreId, envelope.DeviceId);
         var cursor = checked((long)Scalar(connection, transaction, "SELECT head_cursor FROM cloud_replication WHERE tenant_id=@tenant AND store_id=@store", Scope(actor.TenantId, actor.StoreId))! + 1);
         Execute(connection, transaction, """
             INSERT INTO cloud_events(tenant_id,store_id,event_id,device_id,sequence,cursor,schema_version,kind,envelope_json,content_hash)
             VALUES(@tenant,@store,@event,@device,@sequence,@cursor,@version,@kind,@json,@hash)
             """, [.. Scope(actor.TenantId, actor.StoreId), ("event", envelope.EventId), ("device", actor.DeviceId), ("sequence", envelope.Sequence),
-            ("cursor", cursor), ("version", envelope.SchemaVersion), ("kind", envelope.Kind), ("json", JsonSerializer.Serialize(envelope)), ("hash", hash)]);
+            ("cursor", cursor), ("version", envelope.SchemaVersion), ("kind", envelope.Kind), ("json", JsonSerializer.Serialize(envelope)), ("hash", BusinessEvents.Hash(envelope))]);
         switch (envelope.Kind)
         {
             case "ProductRegistered": Product(connection, transaction, envelope); break;
-            case ProductImages.Event: ApplyImage(connection, transaction, envelope); break;
-            case Inventory.Event: ApplyInventory(connection, transaction, envelope); break;
+            case ProductImages.Event: ApplyImage(connection, transaction, envelope, decided); break;
+            case Inventory.Event: ApplyInventory(connection, transaction, envelope, decided); break;
             case "SaleCompleted":
                 if (Scalar(connection, transaction, """
                     SELECT legacy_sales FROM cloud_devices WHERE tenant_id=@tenant AND store_id=@store AND device_id=@device
                     """, [.. Scope(actor.TenantId, actor.StoreId), ("device", actor.DeviceId)]) is not true)
                     throw new OperationConflict("Se requiere un turno y un pago para esta venta.");
-                Sale(connection, transaction, envelope);
+                Sale(connection, transaction, envelope, decided);
                 break;
-            case CashLedger.Paid: Sale(connection, transaction, envelope); break;
-            case SaleAdjustments.Returned or SaleAdjustments.Voided:
-                ApplyCash(connection, transaction, envelope);
-                break;
-            case CashLedger.Opened or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved:
-                ApplyCash(connection, transaction, envelope);
+            case CashLedger.Paid: Sale(connection, transaction, envelope, decided); break;
+            case SaleAdjustments.Returned or SaleAdjustments.Voided or
+                CashLedger.Opened or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved:
+                ApplyCash(connection, transaction, envelope, decided);
                 break;
             case "LegacyRecordArchived": Legacy(connection, transaction, envelope); break;
         }
@@ -131,7 +157,6 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
             [.. Scope(actor.TenantId, actor.StoreId), ("sequence", envelope.Sequence), ("device", actor.DeviceId)]);
         Execute(connection, transaction, "UPDATE cloud_replication SET head_cursor=@cursor WHERE tenant_id=@tenant AND store_id=@store",
             [.. Scope(actor.TenantId, actor.StoreId), ("cursor", cursor)]);
-        transaction.Commit(); return new(envelope.EventId);
     }
     public CloudChangePage Pull(DeviceIdentity actor, long after, int limit)
     {
@@ -163,7 +188,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
                 [.. scope, ("id", product.Id), ("unit", price.Unit), ("price", price.UnitPriceMinor)]);
         if (product.StockBase != 0) Movement(connection, transaction, envelope, 0, product.Id, product.StockBase, "Opening");
     }
-    private static void ApplyInventory(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope)
+    private static void ApplyInventory(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, bool decided)
     {
         var scope = Scope(envelope.TenantId, envelope.StoreId);
         var doc = Inventory.Validate(envelope, id =>
@@ -178,11 +203,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
             return (dimension, reader.GetInt64(1));
         });
         // A changed membership requires reconciliation, not revocation of the whole device.
-        if (Scalar(db, tx, """
-            SELECT role FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
-            AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
-            """, [.. scope, ("actor", doc.OperatorId.ToString())]) is not "Admin")
-            throw new OperationConflict("Se requiere conciliación de permisos para este movimiento.");
+        RequireAdminOperator(db, tx, envelope, doc.OperatorId, decided);
         if (Execute(db, tx, """
             INSERT INTO cloud_inventory_documents(tenant_id,store_id,operation_id,operator_id,supplier_key,reference_key,document_json)
             VALUES(@tenant,@store,@id,@actor,@supplier,@reference,CAST(@json AS jsonb))
@@ -203,7 +224,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
         }
     }
 
-    private static void Sale(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope)
+    private static void Sale(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope, bool decided)
     {
         var payload = BusinessEvents.Sale(envelope); var sale = payload.Sale;
         var scope = Scope(envelope.TenantId, envelope.StoreId);
@@ -239,7 +260,7 @@ public sealed partial class CloudReplication(Func<NpgsqlConnection> open)
                 ("base", line.QuantityBase), ("price", line.UnitPriceMinor), ("total", line.TotalMinor)]);
             Movement(connection, transaction, envelope, index, line.ProductId, -line.QuantityBase, "Sale");
         }
-        if (envelope.Kind == CashLedger.Paid) ApplyCash(connection, transaction, envelope, payload);
+        if (envelope.Kind == CashLedger.Paid) ApplyCash(connection, transaction, envelope, decided, payload);
     }
     private static void Legacy(NpgsqlConnection connection, NpgsqlTransaction transaction, SyncEnvelope envelope)
     {

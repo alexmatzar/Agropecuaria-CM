@@ -8,8 +8,15 @@ using Agropecuaria.Domain;
 
 namespace Agropecuaria.Infrastructure;
 
-public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudAuthority, IDeviceAuthority, ICloudAuditAuthority
+public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudAuthority, IDeviceAuthority, ICloudAuditAuthority, IReviewAuthority
 {
+    private static string Reviews(Guid tenant, Guid store) => $"v1/tenants/{tenant}/stores/{store}/reviews";
+    public Task<ReviewPage> ReviewsAsync(string token, Guid tenant, Guid store, bool all, long after, CancellationToken ct) =>
+        Send<ReviewPage>(token, HttpMethod.Get, $"{Reviews(tenant, store)}?all={(all ? "true" : "false")}&after={after}", null, ct);
+    public Task<ReviewPage> DecideAsync(string token, Guid tenant, Guid store, ReviewDecision decision, CancellationToken ct) =>
+        Send<ReviewPage>(token, HttpMethod.Post, Reviews(tenant, store) + "/decisions", decision, ct);
+    public Task<ReviewHealth> HealthAsync(string token, Guid tenant, Guid store, CancellationToken ct) =>
+        Send<ReviewHealth>(token, HttpMethod.Get, Reviews(tenant, store) + "/health", null, ct);
     public async Task<IReadOnlyList<CloudAuditView>> AuditAsync(string token, Guid tenant, Guid store, CancellationToken ct) =>
         await Send<List<CloudAuditView>>(token, HttpMethod.Get, $"v1/tenants/{tenant}/stores/{store}/audit", null, ct);
     public Task<RegisteredDevice> RegisterDeviceAsync(string token, Guid tenant, Guid store, RegisterDeviceRequest request, CancellationToken ct) =>
@@ -62,8 +69,8 @@ public sealed class HttpCloudAuthority(HttpClient http, Uri? endpoint) : ICloudA
             (HttpStatusCode.Unauthorized, _) when response.Headers.WwwAuthenticate.Any(h => h.Scheme == "Bearer") => new CloudIdentityRejected(CloudIdentityRejected.Expired),
             (HttpStatusCode.Forbidden, "access_denied") => new AccessDenied(),
             (HttpStatusCode.Forbidden, StepUpRequired.Mfa or StepUpRequired.Recent) => new StepUpRequired(Text("code")!),
-            (HttpStatusCode.Conflict, _) => new OperationConflict(Text("detail") ?? "La operación de usuarios entra en conflicto con el estado de nube."),
-            (HttpStatusCode.BadRequest, _) => new RuleViolation(Text("detail") ?? "Solicitud de usuarios inválida."),
+            (HttpStatusCode.Conflict, _) => new OperationConflict(Text("detail") ?? "La operación de usuarios entra en conflicto con el estado de nube.", Text("code")),
+            (HttpStatusCode.BadRequest, _) => new RuleViolation(Text("detail") ?? "Solicitud de usuarios inválida.", Text("code")),
             (_, CloudUnavailable.Identity) => new CloudUnavailable("El proveedor de identidad no está disponible.", CloudHttp.RetryAfter(response), CloudUnavailable.Identity),
             _ => new CloudUnavailable(Message, CloudHttp.RetryAfter(response))
         };

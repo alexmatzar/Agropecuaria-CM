@@ -37,6 +37,13 @@ public sealed class LocalApiClient(HttpClient http, string accessToken)
     public Task<RecoveryResponse> GetRecoveryAsync(CancellationToken ct = default) =>
         Get<RecoveryResponse>("api/admin/recovery", ct);
     public Task<SyncStatus> GetSyncStatusAsync(CancellationToken ct = default) => Get<SyncStatus>("api/sync/status", ct);
+    public Task<SyncHealth> GetSyncHealthAsync(CancellationToken ct = default) => Get<SyncHealth>("api/sync/health", ct);
+    public Task<List<SyncOperation>> GetSyncOperationsAsync(CancellationToken ct = default) => Get<List<SyncOperation>>("api/sync/operations", ct);
+    public Task<ReviewPage> GetReviewsAsync(bool all = false, long after = 0, CancellationToken ct = default) =>
+        Get<ReviewPage>($"api/admin/reviews?all={(all ? "true" : "false")}&after={after}", ct);
+    public Task<ReviewHealth> GetReviewHealthAsync(CancellationToken ct = default) => Get<ReviewHealth>("api/admin/reviews/health", ct);
+    public Task<ReviewPage> DecideReviewsAsync(ReviewDecision decision, CancellationToken ct = default) =>
+        Post<ReviewPage>("api/admin/reviews/decisions", decision, ct);
     public Task<List<ProductView>> GetProductsAsync(CancellationToken ct = default) => Get<List<ProductView>>("api/products", ct);
     public Task<InventoryDocument> RecordInventoryAsync(InventoryRequest request, CancellationToken ct = default) =>
         Post<InventoryDocument>("api/admin/inventory", request, ct);

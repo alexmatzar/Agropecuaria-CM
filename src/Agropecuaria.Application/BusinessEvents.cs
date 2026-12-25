@@ -11,13 +11,13 @@ public static class BusinessEvents
     public static byte[] Hash(SyncEnvelope envelope) => SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope)));
     public static void ValidateEnvelope(SyncEnvelope envelope)
     {
-        if (envelope is null) throw new RuleViolation("Falta evento de negocio.");
+        if (envelope is null) throw new RuleViolation("Falta evento de negocio.", SyncCodes.UnsupportedEvent);
         if (envelope.EventId == Guid.Empty || envelope.TenantId == Guid.Empty || envelope.StoreId == Guid.Empty ||
             envelope.DeviceId == Guid.Empty || envelope.Sequence <= 0 || envelope.SchemaVersion != 1 ||
             string.IsNullOrWhiteSpace(envelope.Payload) || Encoding.UTF8.GetByteCount(envelope.Payload) > 262_144 ||
             envelope.Kind is not ("ProductRegistered" or ProductImages.Event or "SaleCompleted" or Inventory.Event or "LegacyRecordArchived"
                 or SaleAdjustments.Returned or SaleAdjustments.Voided or CashLedger.Opened or CashLedger.Paid or CashLedger.Counted or CashLedger.Closed or CashLedger.Moved))
-            throw new RuleViolation("Evento de negocio inválido o versión no admitida.");
+            throw new RuleViolation("Evento de negocio inválido o versión no admitida.", SyncCodes.UnsupportedEvent);
     }
     public static T Payload<T>(SyncEnvelope envelope)
     {

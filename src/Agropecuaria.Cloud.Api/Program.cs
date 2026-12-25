@@ -92,13 +92,15 @@ app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    Task Problem(string message, int status, string? code = null) =>
-        Results.Problem(message, statusCode: status, extensions: code == null ? null : new Dictionary<string, object?> { ["code"] = code }).ExecuteAsync(context);
+    Task Problem(string message, int status, string? code = null, params (string Key, object? Value)[] more) =>
+        Results.Problem(message, statusCode: status, extensions: code == null ? null : more.Append(("code", code)).ToDictionary(p => p.Item1, p => p.Item2)).ExecuteAsync(context);
     try { await next(context); }
+    // Never a 2xx: a terminal of an earlier version must not read this as an acknowledgement.
+    catch (EventHeld ex) { await Problem(ex.Message, 409, ex.Code, ("review", ex.State), ("reason", ex.Reason)); }
     catch (StepUpRequired ex) { await Problem(ex.Message, 403, ex.Code); }
     catch (AccessDenied ex) { await Problem(ex.Message, 403, "access_denied"); }
-    catch (RuleViolation ex) { await Problem(ex.Message, 400); }
-    catch (OperationConflict ex) { await Problem(ex.Message, 409); }
+    catch (RuleViolation ex) { await Problem(ex.Message, 400, ex.Code); }
+    catch (OperationConflict ex) { await Problem(ex.Message, 409, ex.Code); }
     catch (CloudUnavailable ex) { await Problem(ex.Message, 503, ex.Code); }
     catch (System.Text.Json.JsonException) { await Problem("Evento JSON inválido.", 400); }
     catch (OverflowException) { await Problem("Cantidad o importe fuera de rango.", 400); }
@@ -118,6 +120,13 @@ app.MapPost("/v1/auth/authorize", (CloudAuthorizationRequest request, HttpContex
 });
 app.MapGet("/v1/tenants/{tenant:guid}/stores/{store:guid}/audit", (Guid tenant, Guid store, HttpContext context) =>
     Results.Ok(directory.AccountAudit(directory.Member(context, tenant, store, admin: true))));
+var reviews = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/reviews");
+reviews.MapGet("", (Guid tenant, Guid store, bool? all, long? after, HttpContext context) =>
+    Results.Ok(replication.Reviews(directory.Member(context, tenant, store, admin: true), all ?? false, after ?? 0)));
+reviews.MapGet("/health", (Guid tenant, Guid store, HttpContext context) =>
+    Results.Ok(replication.Health(directory.Member(context, tenant, store, admin: true))));
+reviews.MapPost("/decisions", (Guid tenant, Guid store, ReviewDecision decision, HttpContext context) =>
+    Results.Ok(replication.Decide(directory.Member(context, tenant, store, admin: true, sensitive: true), decision)));
 var group = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/users");
 group.MapGet("", (Guid tenant, Guid store, HttpContext context) => Results.Ok(directory.List(directory.Member(context, tenant, store, admin: true))));
 group.MapPost("", async (Guid tenant, Guid store, CreateUserRequest request, HttpContext context, CancellationToken ct) =>

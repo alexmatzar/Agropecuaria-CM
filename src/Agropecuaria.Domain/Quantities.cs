@@ -3,8 +3,9 @@ namespace Agropecuaria.Domain;
 public enum ProductDimension { Count, Weight }
 public enum SaleUnit { Piece, Hundred, Ounce, Pound, Arroba, Quintal }
 
-public sealed class RuleViolation(string message) : Exception(message);
-public sealed class OperationConflict(string message) : Exception(message);
+// The text is for people. The code, when there is one, is what a program may decide on.
+public sealed class RuleViolation(string message, string? code = null) : Exception(message) { public string? Code => code; }
+public sealed class OperationConflict(string message, string? code = null) : Exception(message) { public string? Code => code; }
 
 public static class Quantities
 {

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Agropecuaria.Cloud.Infrastructure;
 using Npgsql;
 
@@ -50,6 +52,17 @@ internal sealed class PostgresFixture : IDisposable
     { using var connection = OpenOwner(); using var command = new NpgsqlCommand(sql, connection); return (T)command.ExecuteScalar()!; }
     public void Execute(string sql)
     { using var connection = OpenOwner(); using var command = new NpgsqlCommand(sql, connection); command.ExecuteNonQuery(); }
+    // A schema of a released version: only its first migrations, exactly as they are embedded.
+    public void MigrateTo(int version)
+    {
+        var assembly = typeof(CloudSchema).Assembly;
+        Execute("CREATE TABLE cloud_schema_migrations (version INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.Contains(".Migrations.", StringComparison.Ordinal)).Order(StringComparer.Ordinal).Take(version))
+        {
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!); var sql = reader.ReadToEnd(); Execute(sql);
+            Execute($"INSERT INTO cloud_schema_migrations(version,sha256) VALUES({name[(name.IndexOf(".Migrations.", StringComparison.Ordinal) + 12)..][..3]},'{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sql)))}')");
+        }
+    }
     public Membership Bootstrap(string uid = "owner-uid", string email = "owner@example.test", Guid? tenant = null, Guid? store = null, string? subject = null) =>
         Operator.Bootstrap(tenant ?? Guid.NewGuid(), store ?? Guid.NewGuid(), uid, subject ?? "subject-" + uid, email, "Owner");
     // Fixture data only. Real accounts always go through the provisioning journal.

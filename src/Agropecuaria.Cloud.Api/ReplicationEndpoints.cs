@@ -15,7 +15,7 @@ public static class ReplicationEndpoints
         var devices = app.MapGroup("/v1/tenants/{tenant:guid}/stores/{store:guid}/devices/{device:guid}/replication").RequireAuthorization("Device");
         ImageEndpoints.Map(devices, replication, storage);
         devices.MapPost("/events", (SyncEnvelope envelope, HttpContext context) =>
-            Results.Ok(replication.Accept((DeviceIdentity)context.Items["device"]!, envelope)));
+            Results.Ok(replication.Submit((DeviceIdentity)context.Items["device"]!, envelope)));
         devices.MapGet("/changes", (long after, int limit, HttpContext context) =>
             Results.Ok(replication.Pull((DeviceIdentity)context.Items["device"]!, after, limit)));
     }

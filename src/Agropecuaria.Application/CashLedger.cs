@@ -97,12 +97,28 @@ public static class CashLedger
         return new(request.OperationId, Moved, actor, role.ToString(), now, shift, Movement: new(request.Direction, request.AmountMinor, request.Reason));
     }
 
-    internal static void Reason(string? reason, bool required)
+    public static void Reason(string? reason, bool required)
     {
         if (!required && reason == null) return;
         if (reason == null || reason.Length > 200 || reason.Trim().Length < 4 || reason.Any(char.IsControl))
             throw new RuleViolation("Indique un motivo de 4 a 200 caracteres.");
     }
+
+    private static void RequireCurrent(string kind, CashEntry entry, OperatorRole role, Guid? cashier, SaleCompletedPayload? sale,
+        SaleQuote? pricing, (OperatorRole Role, int Limit) current)
+    {
+        if (pricing != null && role != current.Role) throw new OperationConflict("El rol que autorizó el descuento cambió.", SyncCodes.RoleChanged);
+        try { if (pricing != null) SalePricing.Authorize(pricing, sale!.Discount, current.Role, current.Limit); }
+        catch (AccessDenied) { throw new OperationConflict("Se requiere conciliación del permiso de descuento.", SyncCodes.DiscountLimit); }
+        if (current.Role is not (OperatorRole.Admin or OperatorRole.Cashier) ||
+            (kind == Moved || kind == Closed && cashier != entry.OperatorId) && current.Role != OperatorRole.Admin)
+            throw new OperationConflict("Se requiere conciliación de permisos de caja.", SyncCodes.RoleChanged);
+    }
+
+    // The same question for an event that still waits for earlier ones, answered from its own content.
+    public static void RequireCurrent(string kind, CashEntry entry, SaleCompletedPayload? sale, (OperatorRole Role, int Limit) current) =>
+        RequireCurrent(kind, entry, Enum.TryParse<OperatorRole>(entry.Role, out var role) ? role : OperatorRole.Viewer, entry.Shift.CashierId, sale,
+            sale?.Discount == null ? null : SalePricing.Price(sale.Lines, sale.Discount), current);
 
     public static CashEntry Validate(SyncEnvelope envelope, CashShift? active, SaleCompletedPayload? sale,
         Func<Guid, (OperatorRole Role, int Limit)>? currentRole)
@@ -118,17 +134,8 @@ public static class CashLedger
             _ => throw new RuleViolation("Rol de caja inválido.")
         };
         var pricing = sale?.Discount == null ? null : SalePricing.Price(sale.Lines, sale.Discount);
-        // Only the cloud checks live membership. Restore verifies the authorized historical role.
-        if (currentRole != null)
-        {
-            var (permission, limit) = currentRole(actor);
-            if (pricing != null && role != permission) throw new OperationConflict("El rol que autorizó el descuento cambió.");
-            try { if (pricing != null) SalePricing.Authorize(pricing, sale!.Discount, permission, limit); }
-            catch (AccessDenied) { throw new OperationConflict("Se requiere conciliación del permiso de descuento."); }
-            if (permission is not (OperatorRole.Admin or OperatorRole.Cashier) ||
-                (envelope.Kind == Moved || envelope.Kind == Closed && active?.CashierId != actor) && permission != OperatorRole.Admin)
-                throw new OperationConflict("Se requiere conciliación de permisos de caja.");
-        }
+        // Only the cloud checks live membership. Restore, and an event that an administrator decided on, verify the historical role.
+        if (currentRole != null) RequireCurrent(envelope.Kind, entry, role, active?.CashierId, sale, pricing, currentRole(actor));
         var id = envelope.EventId;
         var now = envelope.CreatedAtUtc;
         var shift = entry.Shift.ShiftId;

@@ -111,9 +111,10 @@ public static class SaleAdjustments
         var doc = BusinessEvents.Payload<SaleAdjustment>(envelope);
         if (doc.SaleId == Guid.Empty || doc.Lines is not { Count: > 0 and <= 100 } || doc.Lines.Any(l => l?.Item == null) ||
             doc.Cash?.Shift == null || doc.Cash.Shift.Revision <= 1 || doc.Cash.Refund is not { } refund ||
-            doc.Cash.OperatorId == Guid.Empty || doc.Cash.Role != "Admin" ||
-            permission != null && permission(doc.Cash.OperatorId) != OperatorRole.Admin)
+            doc.Cash.OperatorId == Guid.Empty || doc.Cash.Role != "Admin")
             throw new OperationConflict("Se requiere conciliación del ajuste y sus permisos.");
+        if (permission != null && permission(doc.Cash.OperatorId) != OperatorRole.Admin)
+            throw new OperationConflict("Se requiere conciliación del ajuste y sus permisos.", SyncCodes.RoleChanged);
         var voidSale = envelope.Kind == Voided;
         var request = new SaleAdjustmentRequest(envelope.EventId, doc.Cash.Shift.ShiftId, doc.Cash.Shift.Revision - 1,
             refund.Reason, refund.Amounts, voidSale ? null : doc.Lines.Select(l => l.Item).ToList());

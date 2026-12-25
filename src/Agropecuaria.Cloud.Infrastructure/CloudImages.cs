@@ -7,15 +7,11 @@ namespace Agropecuaria.Cloud.Infrastructure;
 
 public sealed partial class CloudReplication
 {
-    private static void ApplyImage(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope)
+    private static void ApplyImage(NpgsqlConnection db, NpgsqlTransaction tx, SyncEnvelope envelope, bool decided)
     {
         var change = ProductImages.Read(envelope);
         var scope = Scope(envelope.TenantId, envelope.StoreId);
-        if (Scalar(db, tx, """
-            SELECT role FROM cloud_memberships WHERE tenant_id=@tenant AND store_id=@store
-            AND operator_id=@actor AND active=1 AND must_change=0 FOR SHARE
-            """, [.. scope, ("actor", change.OperatorId.ToString())]) is not "Admin")
-            throw new OperationConflict("Revisar permisos de edición de imágenes.");
+        RequireAdminOperator(db, tx, envelope, change.OperatorId, decided);
         if (Scalar(db, tx, "SELECT 1 FROM cloud_products WHERE tenant_id=@tenant AND store_id=@store AND id=@id",
             [.. scope, ("id", change.ProductId)]) == null) throw new RuleViolation("Producto inexistente.");
         if (change.Hash == null)

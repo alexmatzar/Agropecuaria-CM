@@ -86,6 +86,7 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         if (version < 7) InitializeAdjustments(connection, transaction);
         if (version < 8) InitializeRecovery(connection, transaction);
         if (version < 9) InitializeImages(connection, transaction);
+        if (version < 10) InitializeReviews(connection, transaction);
         transaction.Commit();
     }
 
@@ -267,10 +268,12 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         return result;
     }
 
-    public IReadOnlyList<SyncEnvelope> ReadPending(int limit)
+    public IReadOnlyList<SyncEnvelope> ReadPending(int limit) => ReadOutbox("", limit);
+    public IReadOnlyList<SyncEnvelope> ReadUnreceived(int limit) => ReadOutbox("AND event_id NOT IN (SELECT event_id FROM event_reviews)", limit);
+    private IReadOnlyList<SyncEnvelope> ReadOutbox(string filter, int limit)
     {
         using var connection = Open();
-        using var command = Command(connection, null, "SELECT sequence,event_id,kind,payload,created_at FROM outbox WHERE acknowledged_at IS NULL ORDER BY sequence LIMIT $limit", ("$limit", limit));
+        using var command = Command(connection, null, $"SELECT sequence,event_id,kind,payload,created_at FROM outbox WHERE acknowledged_at IS NULL {filter} ORDER BY sequence LIMIT $limit", ("$limit", limit));
         using var reader = command.ExecuteReader();
         var events = new List<SyncEnvelope>();
         while (reader.Read()) events.Add(new SyncEnvelope(Guid.Parse(reader.GetString(1)), identity.TenantId, identity.StoreId,
@@ -278,12 +281,6 @@ public sealed partial class SqlitePosStore(string databasePath, InstallationIden
         return events;
     }
 
-    public void Acknowledge(Guid eventId, DateTimeOffset atUtc)
-    {
-        using var connection = Open();
-        Execute(connection, null, "UPDATE outbox SET acknowledged_at=$time WHERE event_id=$id AND acknowledged_at IS NULL",
-            ("$time", atUtc.ToString("O")), ("$id", eventId.ToString()));
-    }
     public long PendingCount()
     {
         using var connection = Open();

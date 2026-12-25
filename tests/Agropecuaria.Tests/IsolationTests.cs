@@ -204,17 +204,11 @@ $"INSERT INTO cloud_account_audit(tenant_id,store_id,actor_uid,action,recorded_a
     public void DatabaseOfThePreviousVersionKeepsEveryIdentifierSequenceAndCursor()
     {
         using var previous = new PostgresFixture(migrate: false);
-        var assembly = typeof(CloudSchema).Assembly;
-        previous.Execute("CREATE TABLE cloud_schema_migrations (version INTEGER PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.Contains(".Migrations.00", StringComparison.Ordinal)).Order(StringComparer.Ordinal).Take(8))
-        {
-            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!); var sql = reader.ReadToEnd(); previous.Execute(sql);
-            var version = name[(name.IndexOf(".Migrations.", StringComparison.Ordinal) + 12)..][..3];
-            previous.Execute($"INSERT INTO cloud_schema_migrations(version,sha256) VALUES({version},'{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sql)))}')");
-        }
+        previous.MigrateTo(8);
         // Copy real rows of two businesses into the version 8 schema, as an existing installation would hold them.
         var owners = new[] { Business("one"), Business("two") };
-        var source = new NpgsqlConnectionStringBuilder(database.OwnerConnectionString).SearchPath; var tables = Tables();
+        var source = new NpgsqlConnectionStringBuilder(database.OwnerConnectionString).SearchPath;
+        var tables = Tables().Where(t => previous.Scalar<bool>($"SELECT to_regclass(current_schema()||'.{t}') IS NOT NULL")).ToList();
         string[] parents = ["cloud_stores", "cloud_memberships", "cloud_replication", "cloud_devices", "cloud_events", "cloud_products", "cloud_cash_shifts", "cloud_sales"];
         foreach (var table in parents.Concat(tables.Except(parents)))
         {
