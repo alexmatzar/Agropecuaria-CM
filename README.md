@@ -23,7 +23,9 @@ El servicio Windows y el MSI de Staging se preparan según [la guía de instalac
 - Alta de productos, precios por unidad, inventario exacto y ventas. Venta, pago, movimientos, resultado idempotente y outbox se confirman juntos.
 - [Caja por cajero](docs/cash.md) con fondo inicial, cobro mixto, vuelto, entradas, retiros, arqueos y cierre. Una caja abierta por sucursal. La tarjeta y la transferencia se registran tras confirmación externa.
 - [Descuentos, anulaciones y devoluciones](docs/sale-adjustments.md) con límites individuales por cajero, autorización administrativa, reembolso y control de reintegro al inventario.
-- Los administradores usan un segundo factor (TOTP) y lo repiten para cambios sensibles. Recuperación de contraseña con código por correo.
+- Los administradores usan un segundo factor (TOTP), activado una vez [desde su propio correo](docs/cloud-identity.md#segundo-factor-y-recuperación), y lo repiten para cambios sensibles. Recuperación de contraseña con código por correo.
+- [Conciliación](docs/financial-reconciliation.md) de operaciones ya realizadas que el centro no puede aceptar solo, por ejemplo ventas sin conexión de un cajero dado de baja. Se conservan y un administrador decide, con motivo e historial.
+- [Tiempo sin conexión](docs/offline-session-security.md) medido con un contador que no depende de la fecha del equipo, y [límites de solicitudes](docs/rate-limiting.md) en el centro.
 - Envío automático a Cloud.Api/PostgreSQL al confirmar cada venta, y una consulta por minuto en reposo ([mediciones](docs/sync-performance.md)), con credenciales revocables por dispositivo, recepción idempotente y proyecciones transaccionales de catálogo, ventas y movimientos.
 - Descarga por cursor hacia otra SQLite cifrada; reconstruye datos sin descontar dos veces ni crear eventos de regreso. Una instalación nueva se mantiene bloqueada hasta completar la descarga.
 - Una autoridad de inventario por sucursal. Réplicas de consulta y reemplazo explícito del equipo escritor por Admin.
@@ -38,7 +40,7 @@ Cloud.Api reúne cuentas y sincronización en módulos del mismo despliegue. La 
 Requisitos: [SDK .NET 10 con el parche de `global.json`](docs/security.md#versión-de-net), Node 24 o posterior y, para la nube local, Docker Desktop. Nada de esto usa cuentas ni proyectos remotos.
 
 ```bash
-cd /Users/alex/Desktop/Agropecuaria-CM
+cd Agropecuaria-CM   # la carpeta donde se clonó el repositorio
 bash scripts/check.sh
 ```
 
@@ -102,7 +104,7 @@ Durante una restauración no se muestran existencias parciales: productos, caja 
 
 ## Conversión de la base antigua
 
-El esquema SQLite nuevo está en versión 9, con 25 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
+El esquema SQLite nuevo está en versión 10, con 27 tablas de aplicación. Conserva un motor local sencillo, pero separa datos, movimientos, idempotencia, seguridad y replicación. Ver [comparación de esquemas y procedimiento de conversión](docs/database-sync.md).
 
 El conversor exige una copia consolidada y una convención de stock confirmada. No se seleccionó una automáticamente ni se reemplazó la base original o la del cliente. `legacy-plan` genera un informe; `legacy-import` comprueba ese informe y publica una copia cifrada nueva con manifiesto y sobre de recuperación. Las ventas antiguas textuales se conservan como archivo, sin inventar líneas ni volver a descontar inventario.
 

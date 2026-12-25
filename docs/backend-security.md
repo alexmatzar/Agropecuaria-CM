@@ -87,7 +87,7 @@ Referencias: [bundle mantenido](https://github.com/utelle/SQLite3MultipleCiphers
 ## Aprovisionar esta Mac
 
 ```bash
-cd /Users/alex/Desktop/Agropecuaria-CM
+cd Agropecuaria-CM   # la carpeta donde se clonó el repositorio
 bash scripts/setup-security.sh
 ```
 

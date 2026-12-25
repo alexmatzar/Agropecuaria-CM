@@ -11,7 +11,7 @@
 | WPF → servicio Windows | Cliente HTTP y pantallas parciales, TLS y servicio ensayados en Staging | WPF sin acceso a SQLite ni secretos de nube |
 | SQLite cifrada | Ventas, caja, permisos temporales, outbox y restauración | Mantener el contrato y los IDs de negocio, tienda, operación y evento |
 | Identidad | **Integrada en local.** Supabase Auth, vínculo `(emisor, sujeto)`, TOTP administrativo, recuperación por correo | Proyecto alojado, SMTP propio e invitaciones |
-| Autoridad REST | **Integrada en local.** Esquema privado `pos`, RLS, `pos_owner` y `pos_app`, migraciones 001–009 | API .NET sin estado detrás de HTTPS y TLS verificado hacia PostgreSQL |
+| Autoridad REST | **Integrada en local.** Esquema privado `pos`, RLS, `pos_owner` y `pos_app`, migraciones 001–011 | API .NET sin estado detrás de HTTPS y TLS verificado hacia PostgreSQL |
 | WebP | **Integrado en local.** Bucket privado de Supabase Storage | Copia independiente y limpieza de huérfanos |
 | Reportes e IA | Pendientes de desarrollo | Reportes locales y consolidados. Asistente de lectura con datos agregados |
 

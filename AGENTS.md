@@ -20,6 +20,7 @@
 - Cloud.Api se ejecuta con pos_app, sujeto a RLS. pos_owner solo sirve para migraciones, primer propietario, vínculo de identidades y retiro del segundo factor del único administrador. Toda tabla central nueva necesita negocio, sucursal, política RLS y prueba de aislamiento.
 - Revocar una sesión o un dispositivo exige una respuesta marcada por la autoridad. Un 401/403 de un intermediario, 429 o 5xx es una caída.
 - ADR 004 define una autoridad de inventario por sucursal, dispositivos revocables y feed por cursor. No reemplazar escritor automáticamente ni reactivar uno revocado; los pendientes del anterior deben conservarse para conciliación.
+- ADR 006 define la conciliación: el centro conserva la operación que no puede aceptar sola y responde 409, nunca 2xx. Solo un administrador en línea con segundo factor reciente decide, con motivo. No cambiar operador, precio, descuento ni secuencia, ni aprobar automáticamente lo de una persona dada de baja.
 - El pull confirma cursor e inbox junto con datos en una transacción y nunca genera outbox de regreso. Bloquear consulta de inventario parcial y escritura durante la restauración inicial.
 - SQL de nube: migraciones embebidas numeradas, hash verificado, transacción y lock de migración. No editar una migración aplicada; añadir una nueva.
 - El conversor legacy exige convención de stock e informe revisado. No adivinar unidades, redondear importes ambiguos o reconstruir ventas textuales como nuevas. Mantener origen intacto y publicar una copia cifrada nueva solo tras conciliar.

@@ -10,6 +10,8 @@ HTTP loopback es exclusivamente de desarrollo. Las sesiones identifican operador
 
 La replicación comercial usa una credencial diferente por dispositivo, guardada dentro de SQLite cifrada y como hash en PostgreSQL. El servidor verifica alcance y estado en cada operación; una sola autoridad escribe por sucursal. El equipo solo se considera revocado si lo afirma la autoridad con su propia marca: un 401 o 403 de un proxy es una caída y no detiene las ventas. Registro/reemplazo requieren Admin online y quedan auditados. Un error de revocación conocido suspende escrituras; un equipo offline conserva pendientes hasta reconectar y no puede recibir una revocación instantánea. Ver [ADR 004](database-sync.md).
 
+La PC del negocio controla su fecha, así que el plazo sin conexión se mide con un contador propio; [qué cubre y qué no](offline-session-security.md). Cloud.Api tiene [límites por IP, negocio, dispositivo y persona](rate-limiting.md). El segundo factor de un administrador solo cuenta después de [confirmarlo desde su correo](cloud-identity.md#segundo-factor-y-recuperación).
+
 ## Versión de .NET
 
 `global.json` fija el SDK mínimo corregido, hoy 10.0.405 con .NET 10.0.16. CI instala el último parche de esa misma serie. Tras un aviso de seguridad:

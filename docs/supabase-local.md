@@ -32,6 +32,7 @@ bash scripts/supabase-local.sh migrate
 | `seed [ventas]` | Crea un negocio ficticio nuevo a través de las API |
 | `test [filtro]` | Pruebas de integración, siempre en el entorno de pruebas |
 | `measure [ventas]` | Repite las mediciones de [sincronización](sync-performance.md), unos cinco minutos |
+| `reconcile [ventas]` | Mide una cola retenida por la baja del cajero, su [decisión](financial-reconciliation.md) y la entrega con límites estrictos, menos de un minuto con 100 |
 | `psql [argumentos]` | Consola administrativa de PostgreSQL |
 | `bootstrap-owner`, `link-identities` | Primer propietario y vínculo de cuentas anteriores ([migración](supabase-migration.md)) |
 | `reset-admin-mfa` | Retira el segundo factor del [único administrador](cloud-identity.md#segundo-factor-y-recuperación). Más cómodo con `cloud-dev.sh reset-admin-mfa` |
@@ -67,6 +68,8 @@ DEMO=".data/supabase/dev/demo/<id>"; API=http://127.0.0.1:5187
 TOKEN=$(node tools/supabase/demo.mjs login "$DEMO" admin)
 curl -s "$API/api/products" -H "Authorization: Bearer $TOKEN"
 ```
+
+Las cuentas de la semilla ya están activadas. En una instalación propia, la primera entrada de cada administrador pide además el [código que llega a su correo](cloud-identity.md#segundo-factor-y-recuperación): aquí, a Mailpit.
 
 Para usar una instalación propia en vez de la semilla, en una terminal nueva o tras `unset AGROPECUARIA_WORKSPACE`: `bash scripts/setup-security.sh`, `bash scripts/cloud-dev.sh bootstrap-owner`, `authority` y `api-cloud`.
 
@@ -108,6 +111,8 @@ Lo recibido por la nube se consulta en la base central:
 ```bash
 bash scripts/supabase-local.sh psql -c "SELECT kind, count(*) FROM pos.cloud_events GROUP BY kind"
 ```
+
+Para ver una conciliación completa: detener la autoridad, vender como cajero, volver a iniciarla con la caja cerrada, dar de baja al cajero desde otra caja y abrir la primera. Las ventas aparecen en `GET /api/admin/reviews`.
 
 La base local está cifrada y no se abre con herramientas externas.
 

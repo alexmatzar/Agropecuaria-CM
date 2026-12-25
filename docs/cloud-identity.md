@@ -46,17 +46,19 @@ Las respuestas incluyen `code`:
 | `no_internet` | El equipo no tiene red | Seguir vendiendo con la sesión vigente |
 | `identity_unavailable` | Supabase Auth no responde o está saturado | Reintentar |
 | `authority_unavailable` | Cloud.Api no responde | Reintentar |
-| `clock_skew` | La hora del equipo difiere más de dos minutos de la nube | Corregir fecha, hora y zona. La sesión sigue con su plazo original |
+| `rate_limited` | Demasiadas solicitudes | Esperar `Retry-After`. La sesión no cambia |
+| `clock_skew` | La hora del equipo difiere más de dos minutos de la nube, o retrocedió mientras estaba apagado | Corregir fecha, hora y zona. La sesión sigue con su [plazo original](offline-session-security.md) |
 | `invalid_credentials` | Correo o contraseña incorrectos | Corregir |
 | `session_expired` | Venció la concesión de 24 horas | Entrar en línea |
 | `session_revoked` | La sesión se cerró en otro lugar o localmente | Entrar en línea |
 | `account_revoked` | Sin membresía activa en esta sucursal | Acudir a un administrador |
 | `mfa_enrollment_required`, `mfa_required`, `mfa_invalid_code` | Falta registrar, enviar o corregir el segundo factor | Ver abajo |
+| `email_verification_required` | El segundo factor de este administrador aún no se confirmó desde su correo | `POST /api/auth/recovery` y repetir el login con `emailCode` |
 | `reauthentication_required` | El cambio pide un segundo factor reciente | `POST /api/auth/mfa/verify` |
 | `invalid_recovery_code` | Código de correo incorrecto o vencido | Pedir otro |
 | `access_denied` | El rol no permite la acción | — |
 
-`GET /api/sync/status` añade en `errorCode`: `device_revoked`, `sync_rejected`, `integrity_error` y `enrollment_pending`.
+`GET /api/sync/status` añade en `errorCode`: `sync_rejected`, `integrity_error`, `enrollment_pending` y los [códigos de sincronización y conciliación](financial-reconciliation.md#códigos).
 
 ## Administración
 
@@ -72,9 +74,19 @@ Roles: Admin (operación y gestión), Cashier (consulta y venta), Viewer (consul
 
 ## Segundo factor y recuperación
 
-`POST /api/auth/mfa/enroll` con correo y contraseña devuelve el secreto y su URI, una sola vez y solo si la cuenta no tiene ya un factor. El siguiente login con `mfaCode` lo confirma. Quien pierde su aplicación pide a **otro** administrador `reset-mfa`; nadie puede retirárselo a sí mismo. Las sesiones que esa persona tenía abiertas pierden de inmediato su nivel `aal2` en Cloud.Api.
+`POST /api/auth/mfa/enroll` con correo y contraseña devuelve el secreto y su URI, una sola vez y solo si la cuenta no tiene ya un factor. El siguiente login con `mfaCode` lo confirma en el proveedor.
 
-**Conviene tener dos administradores por negocio.** Si el único pierde su aplicación, solo queda un comando en el servidor, con `pos_owner`: `Cloud.Api --reset-admin-mfa` (en desarrollo, `bash scripts/cloud-dev.sh reset-admin-mfa`). Pide negocio, sucursal y correo de un administrador activo, retira el factor en todos los negocios de esa cuenta y registra la solicitud y su resultado en la auditoría. Quien lo ejecute debe comprobar antes la identidad de la persona por otro medio: después basta la contraseña para registrar un factor nuevo.
+**Un administrador, además, demuestra su correo una vez por cada aplicación nueva.** La autoridad responde `email_verification_required` hasta que la misma sesión pruebe código de correo y TOTP, ambos de los últimos 15 minutos:
+
+1. `POST /api/auth/mfa/enroll` con correo y contraseña.
+2. `POST /api/auth/recovery` envía el código de 8 dígitos.
+3. `POST /api/auth/login` con contraseña, `mfaCode` y `emailCode`.
+
+Después bastan contraseña y `mfaCode`. Así, quien solo conoce la contraseña temporal no se queda con la cuenta: puede registrar una aplicación en el proveedor, pero la autoridad no le da ningún permiso. El correo que vale es el que registró un administrador: si alguien cambiara la dirección en el proveedor, el código recibido ahí no sirve. Cambiar, añadir o restablecer la aplicación exige repetir el paso. La migración [011](../src/Agropecuaria.Cloud.Infrastructure/Migrations/011_admin_factors.sql) guarda qué factores confirmó cada administrador; los existentes lo hacen en su siguiente entrada. Cajeros y consulta no cambian.
+
+Quien pierde su aplicación pide a **otro** administrador `reset-mfa`; nadie puede retirárselo a sí mismo. Las sesiones que esa persona tenía abiertas pierden de inmediato su nivel `aal2` en Cloud.Api.
+
+**Conviene tener dos administradores por negocio.** Si el único pierde su aplicación, solo queda un comando en el servidor, con `pos_owner`: `Cloud.Api --reset-admin-mfa` (en desarrollo, `bash scripts/cloud-dev.sh reset-admin-mfa`). Pide negocio, sucursal y correo de un administrador activo, retira el factor en todos los negocios de esa cuenta y registra la solicitud y su resultado en la auditoría. Quien lo ejecute debe comprobar antes la identidad de la persona por otro medio: después hacen falta la contraseña y el correo para registrar un factor nuevo.
 
 `POST /api/auth/recovery` de la API local responde 202 exista o no la cuenta, también cuando el proveedor limita los envíos repetidos. Quien llame directamente a Supabase Auth con la clave publicable sí puede notar ese límite. Envía un código de 8 dígitos, válido 15 minutos. `recovery/confirm` recibe correo, código, contraseña nueva y, si la cuenta tiene segundo factor, `mfaCode` en la misma petición: el código de correo se gasta aunque falte el otro. La recuperación cierra todas las sesiones de la persona.
 
@@ -86,9 +98,11 @@ El modo de cuentas locales existe solo para pruebas automatizadas y exige dos op
 
 ## Límites conocidos
 
-- El registro inicial del segundo factor confía en quien conozca la contraseña temporal. Entregarla por un canal seguro y registrar el factor de inmediato.
+- Quien conozca la contraseña temporal puede registrar antes su propia aplicación en el proveedor. No obtiene acceso, pero impide el registro a la persona legítima hasta que otro administrador restablezca su segundo factor y su contraseña.
+- El correo es ahora parte de la activación. Quien pierda el acceso a su buzón y a su aplicación necesita al operador del servidor.
+- Una caja de una versión anterior no sabe enviar `emailCode`. La primera confirmación se hace desde una caja actualizada; después también puede entrar en la anterior. Falta el campo en la pantalla de WPF.
 - Un código TOTP puede repetirse durante unos 90 segundos y Supabase Auth no bloquea por cuenta; hay límites por IP y 20 intentos por minuto en la API local.
 - Reutilizar un token de renovación gastado se detecta después de 10 segundos, pero con el formato actual de Supabase Auth no invalida por sí solo el token vigente.
 - Invitar a alguien que ya tiene cuenta en otro negocio no está implementado. El modelo lo admite.
-- Sin bloqueo por inactividad. Atrasar el reloj de un equipo sin conexión alarga su concesión; al volver la red, `clock_skew` impide renovarla y las bajas se aplican.
+- Sin bloqueo por inactividad. La medición del tiempo sin conexión tiene [límites frente a quien administra la PC](offline-session-security.md#lo-que-no-garantiza).
 - Falta un remitente SMTP propio, necesario antes de usar cuentas reales.

@@ -27,7 +27,7 @@ Se usa SHA-256 sobre el WebP final. Dos archivos con idéntico resultado compart
 
 ## Sincronización y recuperación
 
-1. SQLite v9 guarda el WebP en `image_objects` y el vínculo en `product_images`. El vínculo, la operación idempotente, auditoría y el evento `ProductImageChanged` se confirman juntos. Los eventos contienen identificadores y hash. El catálogo y las ventas no transportan el binario.
+1. SQLite guarda, desde v9, el WebP en `image_objects` y el vínculo en `product_images`. El vínculo, la operación idempotente, auditoría y el evento `ProductImageChanged` se confirman juntos. Los eventos contienen identificadores y hash. El catálogo y las ventas no transportan el binario.
 2. PostgreSQL aplica la [migración 008](../src/Agropecuaria.Cloud.Infrastructure/Migrations/008_product_images.sql). La autoridad comprueba el equipo escritor, producto, negocio, sucursal y que el operador siga siendo administrador. Una discrepancia de permisos en este evento requiere conciliación como los demás eventos comerciales.
 3. Cuando la descarga del diario confirma el vínculo, un trabajador independiente transfiere los bytes. La API de objetos exige la credencial de dispositivo y una referencia vigente en su sucursal. Solo el escritor puede subir. Los equipos de consulta pueden descargar.
 4. La subida comprueba primero la existencia por hash. El servidor valida tamaño, hash, estructura y decodificación. La creación sin sobrescritura (`x-upsert: false`) impide reemplazar un objeto durante reintentos concurrentes; ante un duplicado se comparan los bytes existentes antes del acuse. El cliente comprueba la confirmación o la coincidencia del objeto antes de marcarlo como entregado. Una descarga se valida antes de incorporarla a SQLite.

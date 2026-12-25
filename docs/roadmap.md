@@ -32,26 +32,25 @@ Un solo código fuente y versiones coordinadas. Durante el piloto todos los nego
 
 ## Deuda técnica registrada
 
-Lista del responsable del proyecto al aprobar el Sprint 01 para desarrollo local. Nada de esto está implementado; cada punto espera su sprint.
+El [Sprint 02.1](audits/sprint-02.1.md) cerró la conciliación de ventas de una persona dada de baja, la caja y el inventario durante ese proceso, el reloj sin conexión, los límites de Cloud.Api y la activación del segundo factor. Nada de lo siguiente está implementado; cada punto espera su sprint.
 
 **P0 — Integridad comercial**
 
-- Conciliar las ventas pendientes de un usuario dado de baja, para que la cola de salida no quede detenida sin plazo.
-- Mantener correctos la caja y el inventario durante esa conciliación.
 - Ensayar la recuperación central de sus tres partes: PostgreSQL, cuentas de Auth y fotos de Storage.
 
-**P1 — Seguridad**
+**P1 — Seguridad y operación**
 
-- Impedir que atrasar el reloj alargue la operación sin conexión, y proteger la concesión guardada.
-- Limitar peticiones en Cloud.Api.
-- Proteger el primer registro del segundo factor, que hoy confía en quien tenga la contraseña temporal.
-- Recuperar de forma segura al administrador único más allá del comando de servidor actual.
-- Rotar credenciales y observar eventos de seguridad.
 - Actualizar `SQLite3MC.PCLRaw.bundle` antes de instalar en un negocio. La versión nueva puede leer mal, sin avisar, páginas que escribió la 2.6.1: exige el [procedimiento de migración](audits/sprint-01.2.md#sqlite3mc).
+- Pantallas de WPF para la conciliación, el código de correo y el aviso de hora. Las API ya existen.
+- Procedimiento para intervenir una operación bloqueada (`Blocked`), con registro y sin editar las bases.
+- Migrar de esquema una instalación de Windows: el servicio solo abre el suyo. Hoy exige una copia y el procedimiento separado.
+- Un remitente SMTP propio. Sin correo no se puede activar a un administrador.
+- Rotar credenciales y enviar los avisos de seguridad a un sistema externo.
 
 **P2 — Rendimiento y mantenimiento**
 
 - Investigar la diferencia entre p95 y p99 de la [confirmación local](sync-performance.md).
+- Plazo de conservación de `cloud_reviews`. Hoy crece y no se poda.
 - Limpiar con seguridad las fotos remotas huérfanas.
 - Reducir el código repetido entre `CloudReplication` y `CloudDirectory`.
 - Mantener al día las imágenes Docker del entorno local y su compatibilidad con Supabase alojado.

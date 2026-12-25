@@ -37,13 +37,49 @@ Las garantías no cambiaron: orden por dispositivo, acuse solo después de confi
 
 Al final se compararon la caja y la nube: 1 200 ventas, 1 200 identificadores distintos y Q34 800,00, el importe que corresponde a las líneas vendidas.
 
-La cola larga de la confirmación local (p99 y máximo) coincide con ráfagas sin pausa y con el respaldo automático periódico. No se investigó más porque está dentro del objetivo.
+La cola larga de la confirmación local se analiza [más abajo](#las-pausas-de-150-ms).
+
+## Conciliación y límites
+
+Sprint 02.1, misma Mac y también en Debug. Repetición de la tabla anterior con el código nuevo, 1 000 ventas:
+
+| Medida | Sprint 01 | Sprint 02.1 | Objetivo |
+|---|---:|---:|---|
+| Confirmación local, p50 / p95 / p99 | 3,0 / 6,4 / 156,0 ms | 3,1 / 8,3 / 155,3 ms | p95 < 250 ms |
+| Confirmación local sin nube, p95 | 5,9 ms | 8,4 ms | — |
+| Hasta el acuse central, p50 / p95 | 208 / 492 ms | 197 / 503 ms | p95 < 5 s |
+| 100 pendientes, desde que la autoridad vuelve | 4,4 s | 4,6 s | — |
+| Cola vacía tras 1 000 ventas seguidas | 20,2 s | 28,2 s | — |
+| Solicitudes en 180 s de reposo | 2 | 2 | — |
+
+La reducción proyectada de solicitudes en reposo sigue en ≈ 97,8 %, con un objetivo de más del 95 %.
+
+Como la última cola tardó más, se compiló la versión anterior y se midió el mismo día en la misma máquina: 22,4 y 25,2 s, frente a 27,5–31,3 s en cuatro ejecuciones de la nueva. Por evento son 24–31 ms frente a 28–33 ms, contando las variantes ensayadas, con el mismo tiempo mediano de servidor, 15 ms. Las cifras se solapan y dependen de cuántas pausas de 150 ms caen en cada ejecución. Puede haber una pequeña pérdida; no se aisló.
+
+Cola retenida por la baja del cajero, con `reconcile`:
+
+| Medida | 100 ventas | 500 ventas |
+|---|---:|---:|
+| Venta sin conexión, p95 | 7,5–11,7 ms | 7,2 ms |
+| Desde la conexión hasta tener todas en revisión | 5,4–6,1 s | 20,1 s |
+| Primera página de la lista, 100 operaciones | 137–147 ms | 286 ms |
+| Decisión sobre 100 operaciones, ya aplicadas | 1,4–1,5 s | 1,5–1,7 s cada una |
+| Desde la primera decisión hasta la caja sin pendientes | 2,4–3,5 s | 15,5 s |
+| Entrega con un límite de 10 mensajes por segundo | 19,4–20,8 s | 118,3 s |
+| Respuestas `429` en esa entrega | 5 | 31 |
+
+Con el límite estricto no se perdió ni repitió ninguna venta. Los límites normales, 50 por segundo, están activos en todas las demás mediciones y no produjeron ningún rechazo.
+
+### Las pausas de 150 ms
+
+Los máximos se agrupan alrededor de 155 y 305 ms, tanto en la versión anterior como en la nueva. Aparecen al vender y enviar a la vez, y son múltiplos de 150 ms: la hipótesis es una espera fija del proveedor de SQLite al encontrar la base ocupada. **No está confirmada.** Las mediciones descartan el respaldo automático. Activar `busy_timeout` y simplificar la escritura del acuse no las redujo, así que esos cambios no se conservaron. El p95 está muy por debajo del objetivo; queda como deuda.
 
 ## Método
 
 ```bash
 bash scripts/supabase-local.sh --test start
 bash scripts/supabase-local.sh --test measure 1000
+bash scripts/supabase-local.sh --test reconcile 100
 ```
 
 MacBook Pro con Apple M4, 10 núcleos y 16 GB; compilación Debug; Docker Desktop. Cloud.Api y LocalApi son los procesos reales, con SQLite cifrada y Supabase local. [demo.mjs](../tools/supabase/demo.mjs) crea un negocio, registra ventas de una a tres líneas por HTTP y cronometra desde la solicitud hasta la respuesta. Un contador entre la caja y los servicios suma solicitudes y bytes en texto claro: no incluye TLS ni TCP. El acuse se observa consultando `/api/sync/status`, lo que añade unos milisegundos. Para la recuperación se mata Cloud.Api, se venden 100 y se vuelve a iniciar. Una ejecución dura unos cinco minutos, tres de ellos de reposo.

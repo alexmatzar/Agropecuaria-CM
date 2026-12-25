@@ -8,7 +8,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 | Referencia WinUI | Nuevo backend |
 |---|---|
-| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v9 con 25 tablas de aplicación, migraciones incrementales en transacción |
+| Cinco tablas creadas con CREATE IF NOT EXISTS | SQLite v10 con 27 tablas de aplicación, migraciones incrementales en transacción |
 | Código de barras como identidad del producto | GUID estable y código de barras de texto opcional/único; conserva ceros iniciales |
 | Stock NUMERIC ligado a la unidad comprada, sin versión de convención | BIGINT/INTEGER exacto en unidad base; las unidades comerciales se convierten explícitamente |
 | Productos vendidos dentro de dos campos de texto | Cabecera de venta, líneas y movimientos relacionados, con cantidades/precios históricos |
@@ -18,7 +18,7 @@ SQLite sigue siendo el motor local. El cambio es su modelo de datos, sus restric
 
 En los archivos compilados del repositorio original hay tres bases con tablas `productos`, `unidades_venta`, `clientes`, `ventas` y `notificaciones`. Tienen entre cero y dos productos y no representan necesariamente la base del negocio actual. El código más reciente ya multiplica ciertas entradas por un factor de onzas/piezas, mientras los archivos antiguos carecen de un marcador de esa convención. No es seguro interpretar todos los números de la misma forma.
 
-Las migraciones v1 → v9 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
+Las migraciones v1 → v10 de la base nueva **no reconvierten stock**: ya estaba en unidad base. La conversión de una base WinUI es un procedimiento separado sobre una copia.
 
 ## Esquema local
 
@@ -75,7 +75,7 @@ Ejemplo para una compra de un quintal a Q400.00. Sustituir el identificador del 
 - Se admiten hasta 100 productos distintos por documento. Se puede comprar por quintal y vender por libra aunque el catálogo solo tenga precio por libra. La unidad debe coincidir con la dimensión del producto.
 - Ante pérdida de respuesta, repetir el mismo cuerpo con su `operationId`. Un identificador reutilizado con otro cuerpo o una referencia duplicada devuelve 409. El documento, los movimientos, el saldo, la auditoría, el resultado y el evento se guardan en la misma transacción.
 - La migración [004](../src/Agropecuaria.Cloud.Infrastructure/Migrations/004_inventory_documents.sql) incorpora los documentos en PostgreSQL. Actualizar el servidor y las réplicas antes de emitir `InventoryRecorded`. Una versión anterior no reconoce el evento. Guardar una copia cifrada antes de abrir una base v4 con v5.
-- PostgreSQL autentica al dispositivo escritor y verifica que el operador indicado conserve el rol Admin activo en la sucursal. Si perdió ese permiso, el evento queda pendiente de conciliación y se detiene el envío ordenado. Las réplicas recalculan costos y saldos antes de aplicar la página. No se vuelve a emitir el movimiento.
+- PostgreSQL autentica al dispositivo escritor y verifica que el operador indicado conserve el rol Admin activo en la sucursal. Si perdió ese permiso, el centro conserva el evento y espera la [decisión de un administrador](financial-reconciliation.md). Las réplicas recalculan costos y saldos antes de aplicar la página. No se vuelve a emitir el movimiento.
 - El costo documentado sirve para consultar compras. La valoración del inventario, cuentas por pagar, pagos al proveedor y facturación fiscal quedan fuera de este flujo.
 
 ## Caja y pagos
@@ -100,7 +100,7 @@ DDL revisable en [001_identity.sql](../src/Agropecuaria.Cloud.Infrastructure/Mig
 
 La migración [003_account_provisioning.sql](../src/Agropecuaria.Cloud.Infrastructure/Migrations/003_account_provisioning.sql) añade el diario de alta de cuentas y auditoría central, sin modificar las versiones aplicadas anteriores.
 
-La migración [009_isolation.sql](../src/Agropecuaria.Cloud.Infrastructure/Migrations/009_isolation.sql) añade la seguridad por fila, los permisos de `pos_app` y el vínculo `(emisor, sujeto) → principal`. Las migraciones se aplican con `--migrate` y `pos_owner`; el arranque ordinario solo comprueba que estén completas.
+La migración [009_isolation.sql](../src/Agropecuaria.Cloud.Infrastructure/Migrations/009_isolation.sql) añade la seguridad por fila, los permisos de `pos_app` y el vínculo `(emisor, sujeto) → principal`. La [010](../src/Agropecuaria.Cloud.Infrastructure/Migrations/010_reviews.sql) añade la [conciliación](financial-reconciliation.md) y la [011](../src/Agropecuaria.Cloud.Infrastructure/Migrations/011_admin_factors.sql), los segundos factores confirmados de cada administrador. Las migraciones se aplican con `--migrate` y `pos_owner`; el arranque ordinario solo comprueba que estén completas.
 
 Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepción serializan modificaciones de una sucursal mediante un lock de su fila, sin bloquear todos los negocios en una misma cola. Las pruebas verifican aislamiento y concurrencia contra PostgreSQL real. Un despliegue debe configurar además TLS, respaldos/PITR y observabilidad.
 
@@ -110,7 +110,7 @@ Las claves y consultas incluyen negocio y sucursal. Las transacciones de recepci
 2. El trabajador se autentica con una credencial de dispositivo independiente de la sesión del operador.
 3. PostgreSQL verifica dispositivo activo y escritor, alcance, versión, secuencia y contenido. El ID de negocio enviado en JSON no concede permisos.
 4. En una transacción guarda inbox/evento, aplica catálogo o venta, escribe movimientos y avanza secuencia/cursor.
-5. Solo después del commit devuelve el EventId. Si el acuse se pierde, el reenvío exacto devuelve el mismo acuse; un contenido diferente bajo ese ID se rechaza.
+5. Solo después del commit devuelve el EventId. Si el acuse se pierde, el reenvío exacto devuelve el mismo acuse; un contenido diferente bajo ese ID se rechaza. Un evento bien formado que el centro no puede aceptar por sí solo se conserva y se responde `409`, sin acuse ([ADR 006](adr-006-financial-reconciliation.md)).
 6. La descarga entrega páginas ordenadas con cursor por sucursal. SQLite aplica datos, inbox y cursor juntos; un error revierte toda la página.
 7. Un evento propio ya existente se compara con el original y se confirma sin volver a descontar. Un evento descargado nunca genera outbox de regreso.
 
@@ -130,7 +130,7 @@ La renovación de identidad es independiente de este ciclo. [Mediciones](sync-pe
 
 La entrega es **al menos una vez**. Los efectos no se duplican porque evento, inbox y proyección se confirman juntos.
 
-El trabajador reintenta automáticamente, con espera creciente. Un rechazo de protocolo o credencial se distingue de falta de conexión; no elimina pendientes. Si detecta revocación del dispositivo, bloquea nuevas escrituras locales.
+El trabajador reintenta automáticamente, con espera creciente. Un rechazo de protocolo o credencial, una operación en revisión y un [límite de solicitudes](rate-limiting.md) se distinguen de la falta de conexión por su [código](financial-reconciliation.md#códigos); ninguno elimina pendientes. Si detecta revocación del dispositivo, bloquea nuevas escrituras locales.
 
 ## Autoridad de inventario y restauración
 

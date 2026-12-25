@@ -30,6 +30,8 @@ Los criterios 9 y 18 se reabrieron al elegir [Supabase](cloud-supabase.md) y se 
 | 22 | [Compras, reabastecimiento y ajustes autorizados](database-sync.md#compras-y-ajustes) | Implementado con pruebas de stock, permisos y réplica |
 | 23 | [Pagos y caja](cash.md), [descuentos, anulaciones y devoluciones](sale-adjustments.md) | Implementado con límites por cajero, permisos, reembolsos por medio de pago y réplica |
 | 24 | Instalación/actualización y aceptación en Windows limpio | Ensayo automatizado con firma de prueba. Pendientes firma comercial y aceptación en PC física |
+| 25 | [Conciliación de operaciones ya realizadas](financial-reconciliation.md) | Implementado con pruebas entre procesos, caídas, dos administradores y restauración. Falta la pantalla |
+| 26 | [Tiempo sin conexión](offline-session-security.md) y [límites de solicitudes](rate-limiting.md) | Implementado y probado en local, con límites documentados |
 
 El porcentaje corresponde al backend MVP de esta lista. La UI, impresión, hardware, requisitos fiscales y la plataforma comercial SaaS requieren su propia aceptación. No se trasladan automáticamente a este porcentaje.
 
