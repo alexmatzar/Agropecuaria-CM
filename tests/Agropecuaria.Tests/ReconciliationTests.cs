@@ -186,6 +186,10 @@ public sealed class ReconciliationTests : IDisposable
             () => shop.Decide(ReviewActions.Contest, ids, operation), () => shop.Decide(ReviewActions.Regularize, [ids[0]], operation),
             () => shop.Decide(ReviewActions.Regularize, ids, operation, reason: "Otro motivo distinto"), () => shop.Decide(ReviewActions.Regularize, ids, operation, admin: second)
         }) Assert.Equal(SyncCodes.ContentMismatch, Assert.Throws<OperationConflict>(attempt).Code);
+        // The attempts without effect leave a trace too, with who tried and with the operation that relates them.
+        string Tried(string action) => $"action='{action}' AND operation_id='{operation}' AND actor_uid='{(action == "ReviewRefused" ? second : shop.Owner).Uid}'";
+        Assert.Equal(1, shop.Count("cloud_account_audit", Tried("ReviewRegularize"))); Assert.Equal(1, shop.Count("cloud_account_audit", Tried("ReviewRepeated")));
+        Assert.Equal(1, shop.Count("cloud_account_audit", Tried("ReviewRefused"))); Assert.Equal(4, shop.Count("cloud_account_audit", "action='ReviewRefused'"));
         foreach (var reason in new[] { "", "   ", "no", "línea\nfalsa", new string('x', 201) })
             Assert.Throws<RuleViolation>(() => shop.Decide(ReviewActions.Examine, ids, reason: reason));
         await shop.Sync.RunOnceAsync(); shop.AssertSameBooks();

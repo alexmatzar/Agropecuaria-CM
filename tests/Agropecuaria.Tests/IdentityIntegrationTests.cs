@@ -381,8 +381,8 @@ public sealed class IdentityIntegrationTests
         {
             var process = Process.Start(info)!;
             var logs = new System.Collections.Concurrent.ConcurrentQueue<string>(); Logs[process.Id] = logs; lock (started) started.Add(process.Id);
-            process.OutputDataReceived += (_, e) => { if (e.Data != null && logs.Count < 200) logs.Enqueue(e.Data); };
-            process.ErrorDataReceived += (_, e) => { if (e.Data != null && logs.Count < 200) logs.Enqueue(e.Data); };
+            process.OutputDataReceived += (_, e) => { if (e.Data != null && logs.Count < 50_000) logs.Enqueue(e.Data); };
+            process.ErrorDataReceived += (_, e) => { if (e.Data != null && logs.Count < 50_000) logs.Enqueue(e.Data); };
             process.BeginOutputReadLine(); process.BeginErrorReadLine(); return process;
         }
         public async Task ReadyAsync(HttpClient client)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Mail;
 using System.Security.Claims;
@@ -94,8 +95,13 @@ app.UseAddressLimits(limits);
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    Task Problem(string message, int status, string? code = null, params (string Key, object? Value)[] more) =>
-        Results.Problem(message, statusCode: status, extensions: code == null ? null : more.Append(("code", code)).ToDictionary(p => p.Item1, p => p.Item2)).ExecuteAsync(context);
+    Task Problem(string message, int status, string? code = null, params (string Key, object? Value)[] more)
+    {
+        // The same trace identifier travels in the answer. The message stays out: it could name a person or a product.
+        if (status != 400) app.Logger.LogWarning("Rechazo {Status} {Code} en {Method} {Route}. Seguimiento {Trace}.", status, code,
+            context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, Activity.Current?.Id ?? context.TraceIdentifier);
+        return Results.Problem(message, statusCode: status, extensions: code == null ? null : more.Append(("code", code)).ToDictionary(p => p.Item1, p => p.Item2)).ExecuteAsync(context);
+    }
     try { await next(context); }
     // Never a 2xx: a terminal of an earlier version must not read this as an acknowledgement.
     catch (EventHeld ex) { await Problem(ex.Message, 409, ex.Code, ("review", ex.State), ("reason", ex.Reason)); }

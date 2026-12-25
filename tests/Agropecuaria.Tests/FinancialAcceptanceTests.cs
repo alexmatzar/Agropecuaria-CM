@@ -210,6 +210,8 @@ public sealed class FinancialAcceptanceTests(ITestOutputHelper output)
             // The dismissed cashier is still the author of every sale of the shift, before and after the dismissal.
             Assert.Equal(128, demo.Database.Scalar<long>($"SELECT count(*) FROM cloud_sales WHERE operator_id='{first.User.Id}'"));
             var logs = demo.AllLogs(); foreach (var secretText in new[] { demo.Password, changed, secret, "eyJ", "sb_secret_" }) Assert.DoesNotContain(secretText, logs);
+            // Every refusal can be related to its request.
+            Assert.Matches($@"Rechazo 409 {SyncCodes.ReviewRequired} en POST \S+events\. Seguimiento 00-[0-9a-f]{{32}}-", logs);
         }
         finally { till.Dispose(); }
     }

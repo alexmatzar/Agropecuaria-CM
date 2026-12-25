@@ -101,6 +101,21 @@ public sealed partial class CloudReplication
 
     public ReviewPage Decide(Membership admin, ReviewDecision request)
     {
+        try { return Apply(admin, request); }
+        catch (OperationConflict ex)
+        {
+            // The refused attempt was rolled back, so its trace needs its own transaction.
+            using var db = open(); using var tx = CloudScope.Store(db, admin.TenantId, admin.StoreId);
+            Trace(db, tx, admin, "ReviewRefused", request, new { ex.Code, Events = request.EventIds.Count }); tx.Commit();
+            throw;
+        }
+    }
+
+    private static void Trace(NpgsqlConnection db, NpgsqlTransaction tx, Membership admin, string action, ReviewDecision request, object details) =>
+        CloudDirectory.AccountAudit(db, tx, new(admin.TenantId, admin.StoreId, admin.Id, admin.Uid), action, null, request.OperationId, details);
+
+    private ReviewPage Apply(Membership admin, ReviewDecision request)
+    {
         if (request is null || request.OperationId == Guid.Empty || request.EventIds is not { Count: > 0 and <= MaxDecisions } ids || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Count ||
             request.Action is not (ReviewActions.Examine or ReviewActions.Regularize or ReviewActions.Contest or ReviewActions.Close))
             throw new RuleViolation("Decisión de conciliación inválida.");
@@ -117,7 +132,10 @@ public sealed partial class CloudReplication
                 if (!CryptographicOperations.FixedTimeEquals((byte[])reader.GetValue(0), hash) || reader.GetGuid(1) != admin.Id)
                     throw new OperationConflict("OperationId ya utilizado con otra decisión.", SyncCodes.ContentMismatch);
                 reader.Close();
-                return new(Items(db, tx, scope, "event_id=ANY(@ids)", ids.Count, ("ids", ids.ToArray())), null); // Already done: no new effect.
+                Trace(db, tx, admin, "ReviewRepeated", request, new { Events = ids.Count });
+                var done = Items(db, tx, scope, "event_id=ANY(@ids)", ids.Count, ("ids", ids.ToArray()));
+                tx.Commit();
+                return new(done, null); // Already done: no new effect.
             }
         var (writer, last) = Writer(db, tx, scope);
         if (request.ReferenceEventId is { } reference) RequireCompensation(db, tx, scope, ids[0], reference);
@@ -137,7 +155,7 @@ public sealed partial class CloudReplication
             };
             Step(db, tx, scope, next, request.Action, held.Code, admin, request, hash);
         }
-        CloudDirectory.AccountAudit(db, tx, new(admin.TenantId, admin.StoreId, admin.Id, admin.Uid), "Review" + request.Action, null, request.OperationId, new { Events = ids.Count });
+        Trace(db, tx, admin, "Review" + request.Action, request, new { Events = ids.Count });
         if (writer is { } device) Settle(db, tx, scope, device, last);
         var items = Items(db, tx, scope, "event_id=ANY(@ids)", ids.Count, ("ids", ids.ToArray()));
         tx.Commit();
