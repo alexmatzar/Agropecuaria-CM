@@ -71,7 +71,7 @@ case "$command" in
     process_env authority owner
     dotnet run --project src/Agropecuaria.Cloud.Api -- "--$command"
     ;;
-  seed|measure)
+  seed|measure|reconcile)
     owned; process_env terminal authority owner; build
     dotnet src/Agropecuaria.Cloud.Api/bin/Debug/net10.0/Agropecuaria.Cloud.Api.dll --migrate
     node tools/supabase/demo.mjs "$command" "$STATE" "$@"
@@ -91,5 +91,5 @@ case "$command" in
     # Ejecuta un proceso con la configuración del servidor central, sin pos_owner.
     process_env authority; exec "$@"
     ;;
-  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|bootstrap-owner|link-identities|reset-admin-mfa|seed [ventas]|measure [ventas]|exec <comando>|test [filtro]|reset-test (solo --test)' ;;
+  *) printf '%s\n' 'Uso: bash scripts/supabase-local.sh [--test] init|start|stop|status|logs|psql|migrate|bootstrap-owner|link-identities|reset-admin-mfa|seed [ventas]|measure [ventas]|reconcile [ventas]|exec <comando>|test [filtro]|reset-test (solo --test)' ;;
 esac
